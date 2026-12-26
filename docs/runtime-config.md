@@ -41,6 +41,22 @@ python -m pytest --ui-config=profiles/nightly.yaml --no-email
 
 键名拼错、参数类型或范围不对、指定文件不存在时，启动阶段报错。布尔值用 `true` 或 `false`，数字不要加引号。测试数据和页面定位继续分别在 [test_data](../test_data) 和 [locators](../locators) 维护。
 
+## 在代码中读生效值
+
+运行中的用例、浏览器夹具和报告都从 [current_settings()](../core/config.py) 读取本进程的生效配置。通常只需要 `env` 夹具。要验证启动参数时，可在已有测试中读取以下字段。
+
+```python
+from core.config import current_settings
+
+settings = current_settings()
+assert settings.browser.name == settings["browser"]["name"]
+assert settings.execution.reruns == settings["execution"]["reruns"]
+assert settings.environment.name == settings["environment"]
+base_url = settings.environment.base_url
+```
+
+把配置视作只读。`load_settings()` 用于启动前检查 YAML，在用例中重新调用会丢失命令行覆盖。主进程在 xdist 展开节点后记录实际的 `workers`，各 worker 读取分配给本轮的总数。`--force-reruns` 优先于 `--reruns`。这里显示全局次数，某条用例是否再次执行还受标记、分类和过滤条件影响。`--live` 下环境名为 `baidu-live`，基础地址为 `None`，业务使用演示自己的绝对地址。
+
 ## 多环境与数据
 
 `environment` 选定本轮环境，默认 `test`。`--env uat` 可以临时切到验收环境。`environments.<名称>.base_url` 由 DriverManager 应用到每个用户的 Context，`variables` 按键覆盖。测试函数按需接收 `env`。未定义的环境会在运行前报错，不会自动回退。
@@ -112,5 +128,5 @@ email:
 | 准备运行 | [core/config.py](../core/config.py) 读取、验证并合并字段。[conftest.py](../conftest.py) 在 xdist 计算进程数前填入缺省参数，并为本次执行保存配置快照 |
 | 收集数据和限制重跑 | [hooks/cases.py](../hooks/cases.py) 为每行生成测试项。[hooks/retry.py](../hooks/retry.py) 在各阶段生成结果时判断失败类型和本轮资格 |
 | 创建浏览器 | [fixtures/browser.py](../fixtures/browser.py) 按生效的参数启动浏览器。[core/driver.py](../core/driver.py) 对每个用户创建 Context，应用视口、语言与超时 |
-| 汇总与投递 | [hooks/results.py](../hooks/results.py) 在主进程汇总所有用例，生成本机和附件视图。[hooks/mail.py](../hooks/mail.py) 按策略投递 |
+| 汇总与投递 | [hooks/results.py](../hooks/results.py) 汇总所有尝试。[渲染器](../report/render.py) 生成本机视图。[邮件模块](../report/mail.py) 统一判断策略，符合条件才渲染附件并投递 |
 | 回归测试 | [配置和启动](../tests/unit/test_runtime_config.py)、[邮件](../tests/unit/test_mail.py)、[并发与重跑集成](../tests/unit/test_runtime_integration.py) 使用临时文件和模拟 SMTP，无需真实邮箱 |

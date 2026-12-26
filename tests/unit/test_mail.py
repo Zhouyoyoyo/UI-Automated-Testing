@@ -157,3 +157,26 @@ def test_unauthenticated_relay_failure_is_sanitized(settings, smtp, caplog):
     deliver_report(settings, summary("passed"), "")
     smtp.login.assert_not_called()
     assert "SMTPException" in caplog.text and "private" not in caplog.text
+
+
+def test_attachment_rendered_only_once_after_mail_policy_passes(settings, monkeypatch):
+    from report import mail
+
+    policy = MagicMock(wraps=mail.should_send)
+    render = MagicMock(return_value="<html>本轮</html>")
+    sender = MagicMock()
+    monkeypatch.setattr(mail, "should_send", policy)
+    monkeypatch.setattr(mail, "render_html", render)
+    settings["when"] = "on_failure"
+    passed, failed = summary("passed"), summary("failed")
+
+    deliver_report(settings, passed, sender=sender)
+    policy.assert_called_once_with(settings, passed)
+    render.assert_not_called()
+    sender.assert_not_called()
+
+    policy.reset_mock()
+    deliver_report(settings, failed, sender=sender)
+    policy.assert_called_once_with(settings, failed)
+    render.assert_called_once_with(failed, standalone=True)
+    sender.assert_called_once_with(settings, failed, "<html>本轮</html>")

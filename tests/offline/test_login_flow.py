@@ -1,10 +1,10 @@
-"""所有场景都从首页开始，经过与真实用例相同的 Page 和 Flow。"""
+"""所有场景都从首页开始，经过与真实用例相同的 页面对象与登录函数。"""
 
 import pytest
 
-from components.baidu_login import BaiduLoginPanel
-from flows.baidu_login import BaiduLoginFlow
-from pages.baidu_home import BaiduHome
+from business.baidu.home import BaiduHome
+from business.baidu.login import login
+from business.baidu.login_panel import BaiduLoginPanel
 
 
 @pytest.mark.parametrize("control", ['<a href="#">登录</a>', "<button>登录</button>"])
@@ -29,7 +29,7 @@ def test_challenge_instead_of_password_form(page, baidu_stub):
         };
       });
     """)
-    result = BaiduLoginFlow(page).run()
+    result = login(page)
     assert result.status == "challenge"
     assert page.locator('[name="verifyCode"]').count() == 1
     assert not submissions
@@ -48,7 +48,7 @@ def test_challenge_instead_of_password_form(page, baidu_stub):
 )
 def test_rejection_and_agreement(page, baidu_stub, layout, agreement, expected):
     submissions = baidu_stub(layout, agreement)
-    result = BaiduLoginFlow(page).run(timeout_ms=2500)
+    result = login(page, timeout_ms=2500)
 
     assert result.status == "rejected", result.message
     assert "账号或密码错误" in result.message
@@ -69,7 +69,7 @@ def test_rejection_and_agreement(page, baidu_stub, layout, agreement, expected):
 )
 def test_login_needs_positive_evidence(page, baidu_stub, outcome, expected):
     submissions = baidu_stub(outcome=outcome)
-    result = BaiduLoginFlow(page).run(timeout_ms=500 if outcome == "disappear" else 2500)
+    result = login(page, timeout_ms=500 if outcome == "disappear" else 2500)
 
     assert result.status == expected, result.message
     assert len(submissions) == 1
@@ -77,7 +77,7 @@ def test_login_needs_positive_evidence(page, baidu_stub, outcome, expected):
 
 def test_failure_is_not_confused_with_a_network_error(page):
     page.context.route("**/*", lambda route: route.fulfill(status=503, body="unavailable"))
-    result = BaiduLoginFlow(page).run()
+    result = login(page)
     assert result.status == "page_error"
     assert "503" in result.message
 
@@ -90,7 +90,7 @@ def test_stop_before_typing_on_challenge(page, baidu_stub):
           'afterbegin', '<input name="verifyCode" placeholder="验证码">');
       });
     """)
-    result = BaiduLoginFlow(page).run()
+    result = login(page)
     assert result.status == "challenge"
     assert page.locator('[name="userName"]').input_value() == ""
     assert not submissions
@@ -111,14 +111,14 @@ def test_success_after_frame_removed(page, baidu_stub):
         });
       }
     """)
-    result = BaiduLoginFlow(page).run(timeout_ms=2500)
+    result = login(page, timeout_ms=2500)
     assert result.succeeded, result.message
     assert len(submissions) == 1
 
 
 def test_no_submission_when_consent_is_disabled(page, baidu_stub):
     submissions = baidu_stub(agreement="disabled")
-    result = BaiduLoginFlow(page).run()
+    result = login(page)
     assert result.status == "page_error"
     assert "协议未勾选" in result.message
     assert not submissions
@@ -126,7 +126,7 @@ def test_no_submission_when_consent_is_disabled(page, baidu_stub):
 
 def test_challenge_preserves_redacted_error_text(page, baidu_stub):
     submissions = baidu_stub(outcome="errorWithChallenge")
-    result = BaiduLoginFlow(page).run(timeout_ms=2500)
+    result = login(page, timeout_ms=2500)
     assert result.status == "challenge"
     assert "账号 [测试账号] 需验证" in result.message
     assert "@example.invalid" not in result.message
@@ -145,7 +145,25 @@ def test_challenge_appears_while_reading_error(page, baidu_stub, monkeypatch):
         return original(panel)
 
     monkeypatch.setattr(BaiduLoginPanel, "error_message", read_after_update)
-    result = BaiduLoginFlow(page).run(timeout_ms=2500)
+    result = login(page, timeout_ms=2500)
     assert result.status == "challenge"
     assert "需验证" in result.message
     assert len(submissions) == 1
+
+
+def test_legacy_flow_keeps_its_original_window(driver, page, baidu_stub):
+    """旧入口保留原窗口绑定，与新入口共用同一份业务实现。"""
+    from components.baidu_login import BaiduLoginPanel as LegacyPanel
+    from core.login import LoginCase as LegacyCase
+    from flows.baidu_login import BaiduLoginFlow
+    from pages.baidu_home import BaiduHome as LegacyHome
+
+    submissions = baidu_stub(outcome="success")
+    flow = BaiduLoginFlow(driver)
+    other = driver.new_tab("other")
+    assert LegacyPanel is BaiduLoginPanel and LegacyHome is BaiduHome
+    assert flow.home.page is flow.page is page
+
+    result = flow.run(LegacyCase.load(), timeout_ms=2500)
+    assert result.succeeded and len(submissions) == 1
+    assert driver.page is other and other.url == "about:blank"

@@ -2,8 +2,10 @@
 
 from html import escape
 
+from core.base_page import BasePage
 
-def test_order_approval(ui, drivers, env):
+
+def test_order_approval(ui, drivers, env, report):
     status = "待审批"
     title = f"{env.name} · {env.variables.get('shop', '示例店铺')} 订单 42"
 
@@ -18,8 +20,7 @@ def test_order_approval(ui, drivers, env):
             '<form method="post"><button>通过</button></form>',
         )
 
-    drivers.new("reviewer")
-    reviewer = ui.on_driver("reviewer")
+    reviewer = BasePage(drivers.new("reviewer"))
     for user in (ui, reviewer):
         user.page.context.route("**/*", respond)
         user.goto("orders/42")
@@ -31,3 +32,4 @@ def test_order_approval(ui, drivers, env):
     reviewer.expect_text(reviewer.page.get_by_role("status"), "已通过")
     ui.reload()
     ui.expect_text(ui.page.get_by_role("status"), "已通过")
+    report.result(status="approved", message="订单 42 审批通过")

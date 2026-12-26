@@ -11,7 +11,7 @@ from playwright.sync_api import Browser, Error, Page, sync_playwright
 
 from core.action_log import ActionLog
 from core.base_page import BasePage
-from core.config import REPORTS
+from core.config import REPORTS, current_environment, current_settings
 from core.driver import Driver, DriverManager
 from core.evidence import masked_screenshot
 
@@ -22,17 +22,23 @@ def _artifact_path(folder: str, suffix: str) -> Path:
     return directory / f"{uuid4().hex}.{suffix}"
 
 
+@pytest.fixture
+def env():
+    """获取当前环境的名称、入口地址和独立的业务变量副本。"""
+    return current_environment()
+
+
 @pytest.fixture(scope="session")
-def browser(pytestconfig):
-    options = pytestconfig.option
-    channel = options.browser if options.browser in ("chrome", "msedge") else None
+def browser():
+    options = current_settings().browser
+    channel = options.name if options.name in ("chrome", "msedge") else None
     with sync_playwright() as playwright:
-        engine = playwright.chromium if channel else getattr(playwright, options.browser)
+        engine = playwright.chromium if channel else getattr(playwright, options.name)
         instance = engine.launch(
             channel=channel,
             executable_path=None if channel else os.getenv("UI_BROWSER_PATH"),
             headless=not options.headed,
-            slow_mo=options.slowmo,
+            slow_mo=options.slowmo_ms,
         )
         try:
             yield instance
@@ -49,14 +55,16 @@ def storage_state():
 @pytest.fixture
 def drivers(browser: Browser, request, storage_state):
     node = request.node
-    options = request.config.option
+    settings = current_settings()
     log = ActionLog(
         node.nodeid,
         os.environ.get("PYTEST_XDIST_WORKER", "local"),
         getattr(node, "execution_count", 1),
     )
     try:
-        with DriverManager(browser, log=log, trace=options.ui_trace, live=options.live) as manager:
+        with DriverManager(
+            browser, log=log, trace=settings.execution.trace_on_failure, live=settings.live
+        ) as manager:
             manager.new("default", storage_state=storage_state)
             yield manager
     finally:
@@ -124,5 +132,5 @@ def pytest_runtest_makereport(item, call):
             except (Error, OSError) as exc:
                 logging.warning("无法保存 Trace（%s）", type(exc).__name__)
     if shots:
-        report.user_properties.extend([("screenshot", shots[0]["path"]), ("screenshots", shots)])
+        report.user_properties.append(("screenshots", shots))
     return report

@@ -14,7 +14,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "reports"
-SETTINGS = ContextVar[dict | None]("ui_settings", default=None)
 BROWSERS = ("auto", "chromium", "msedge", "chrome", "firefox", "webkit")
 
 FAILURE_CATEGORIES = {
@@ -181,8 +180,41 @@ def _base_url(name: str, url: str) -> str:
     return url.rstrip("/") + "/"
 
 
-def load_settings(override: str | Path | None = None, *, env: str | None = None) -> dict:
-    settings = _read(ROOT / "config.yaml")
+@dataclass(frozen=True)
+class Environment:
+    name: str
+    base_url: str | None
+    variables: dict
+
+
+class _Section(dict):
+    """属性和原有字典接口共用同一份字段，避免维护两套默认值。"""
+
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+class RuntimeSettings(_Section):
+    __slots__ = ()
+
+    @property
+    def environment(self) -> Environment:
+        name = self["environment"]
+        entry = self["environments"][name]
+        return Environment(name, entry["base_url"], entry["variables"].copy())
+
+
+SETTINGS = ContextVar[RuntimeSettings | None]("ui_settings", default=None)
+
+
+def load_settings(override: str | Path | None = None, *, env: str | None = None) -> RuntimeSettings:
+    """读取并校验 YAML。Pytest 在启动时将命令行覆盖应用到本次独立的配置对象。"""
+    settings = RuntimeSettings(_read(ROOT / "config.yaml"), live=False)
     for section, fields in _FIELDS.items():
         for field in fields:
             if field not in settings.get(section, {}):
@@ -207,24 +239,17 @@ def load_settings(override: str | Path | None = None, *, env: str | None = None)
             raise ValueError(f"environments.{name} 缺少 base_url")
         entry.setdefault("variables", {})
     for section in _FIELDS:
-        settings[section].update(overlay.get(section, {}))
+        settings[section] = _Section({**settings[section], **overlay.get(section, {})})
     return settings
 
 
-def current_settings() -> dict:
-    """同一次执行内，包括直接构造的 DriverManager，使用同一份配置快照。"""
-    return SETTINGS.get() or load_settings()
-
-
-@dataclass(frozen=True)
-class Environment:
-    name: str
-    base_url: str
-    variables: dict
+def current_settings() -> RuntimeSettings:
+    """执行期间返回进程内生效配置。直接调用框架时按本地配置解析浏览器。"""
+    if (settings := SETTINGS.get()) is None:
+        settings = load_settings()
+        settings.browser["name"] = resolve_browser(settings.browser.name)
+    return settings
 
 
 def current_environment() -> Environment:
-    settings = current_settings()
-    name = settings["environment"]
-    entry = settings["environments"][name]
-    return Environment(name, entry["base_url"], entry["variables"].copy())
+    return current_settings().environment

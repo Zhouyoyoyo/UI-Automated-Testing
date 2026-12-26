@@ -1,0 +1,59 @@
+from time import monotonic
+
+from playwright.sync_api import Error, Locator
+
+from business.baidu.login_panel import BaiduLoginPanel
+from business.baidu.models import Agreement, Credentials, LoginResult, is_baidu_page
+from core.base_page import BasePage
+
+
+class BaiduHome(BasePage):
+    locators = "baidu_home"
+
+    def open(self, url: str):
+        response = self.goto(url, wait_until="domcontentloaded")
+        if response is None or not response.ok:
+            code = response.status if response else "无响应"
+            raise RuntimeError(f"首页加载失败，HTTP {code}")
+        if not is_baidu_page(self.page.url):
+            raise RuntimeError("首页跳转到了非百度站点，已停止")
+
+    def _login_entry(self) -> Locator:
+        # 点击与登录成功判定共用同一套规则。优先右上角入口，再看可见的链接或按钮。
+        primary = self.visible("login_entry")
+        if primary.is_visible():
+            return primary
+        return self.find("login_link").or_(self.find("login_button")).filter(visible=True).first
+
+    def open_login(self):
+        self.click(self._login_entry())
+
+    def signed_in(self) -> bool:
+        return (
+            is_baidu_page(self.page.url)
+            and self.visible("user_menu").is_visible()
+            and not self._login_entry().is_visible()
+        )
+
+    def wait_for_login_result(
+        self, credentials: Credentials, agreement: Agreement, timeout_ms: int
+    ) -> LoginResult:
+        """提交后只读页面。表单可能位于正在跳转的子框架，用户菜单出现在主文档。"""
+        with self.action("读取登录状态与提示"):
+            deadline = monotonic() + timeout_ms / 1000
+            menu = self.visible("user_menu")
+            while True:
+                try:
+                    message, password_visible = BaiduLoginPanel.feedback(self.page, credentials)
+                    if message:
+                        return LoginResult("rejected", message, agreement)
+                    if not password_visible and self.signed_in():
+                        return LoginResult("success", "已显示登录后的用户菜单", agreement)
+                except Error as exc:
+                    # 跳转时框架可能被销毁，只重新观察，不重复点击登录。
+                    transient = ("frame was detached", "execution context was destroyed")
+                    if not any(reason in str(exc).lower() for reason in transient):
+                        raise
+                if not self._wait_for_next_check(menu, deadline):
+                    break
+            return LoginResult("timeout", "未能确认登录成功，也未收到明确的失败提示", agreement)

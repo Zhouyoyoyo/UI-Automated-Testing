@@ -13,6 +13,7 @@ Playwright 将浏览器进程、用户会话和页面分开管理。本项目提
 | 用例形参 | 范围 | 适合做什么 |
 | --- | --- | --- |
 | `env` | 当前测试本次执行 | 读取环境名、基础地址和变量副本，页面只用相对路径时可以省略 |
+| `report` | 本次尝试 | 用 `report.result(status=..., message=...)` 记录已脱敏的业务结论，重跑时独立记录 |
 | `case` | 标记 `@pytest.mark.cases` 的数据行 | 读取本行输入与预期，每次重跑都拿到新副本 |
 | `browser` | 每个 xdist worker 一个 Playwright Browser | 自定义浏览器上下文，一般业务不需要直接用 |
 | `drivers` | 当前用例本次执行 | 创建、获取、关闭不同用户的会话 |
@@ -63,6 +64,18 @@ note: {label: 备注}
 
 `click("save")` 中的字符串表示定位键。临时 CSS 可用 `ui.click(ui.page.locator("#save"))`，在 iframe 中用该对象的 `root.locator(...)`。多个元素匹配时，单元素操作保留 Playwright 的严格检查。只有明确要选第一个可见匹配项时才用 `visible(key)`。
 
+## 创建新用户时直接绑定页面
+
+[订单审批用例](../tests/offline/test_environment.py) 注入 `ui` 和 `drivers`。`ui` 已绑定申请人。审批人只需一行就能使用所有通用动作。
+
+```python
+from core.base_page import BasePage
+
+reviewer = BasePage(drivers.new("reviewer"))
+```
+
+如果已经有 `ReviewPage` 类，直接用 `ReviewPage(drivers.new("reviewer"))`。`drivers.new()` 创建独立 Context 并返回 Driver，构造页面时固定它的当前窗口。需要管理该用户的标签页时取 `reviewer.driver` 即可。同名用户只能创建一次，后续从已有窗口取得另一个页面对象可用下节的 `get_page()`。
+
 ## 用 get_page 绑定已有窗口
 
 `source.get_page(PageClass, *, driver=None, window=None)` 返回一个新的 `PageClass` 实例。传入继承 `BasePage` 的类，例如 `ReviewPage`。已有标签页会被复用，两个会话的窗口选择都保持不变。页面内容需要事先准备好，调用本身不会登录、跳转或创建标签页。
@@ -96,7 +109,7 @@ reviewer.approve()
 author.expect_value("note", "申请审批")
 ```
 
-如果代码已经在 A 的页面方法中，可以直接写 `self.get_page(ReviewPage, driver="B", window="detail")`。当审批顺序只属于一条用例时，像上面一样把顺序留在测试函数中，避免让两个页面类相互依赖。只有多个用例需要共同维护同一段业务步骤时，再考虑提取 Flow。
+如果代码已经在 A 的页面方法中，可以直接写 `self.get_page(ReviewPage, driver="B", window="detail")`。当审批顺序只属于一条用例时，像上面一样把顺序留在测试函数中，避免让两个页面类相互依赖。多个用例需要共同维护同一组步骤时，可以像 [login](../business/baidu/login.py) 一样提取函数。
 
 在 `reports/index.html` 中展开三条用例观察窗口归属。
 

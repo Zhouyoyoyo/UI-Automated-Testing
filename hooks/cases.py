@@ -4,36 +4,16 @@ from copy import deepcopy
 
 import pytest
 
-from core.config import ROOT, read_mapping_or_list, valid_identifier
+from core.config import ROOT
+from core.data import load_dataset
 
 _DATASETS = pytest.StashKey[dict[str, dict[str, dict]]]()
 
 
 def _load_cases(name: str) -> dict[str, dict]:
-    if not valid_identifier(name):
-        raise ValueError("cases 需要 test_data 下的文件名，省略 .yaml，不允许路径")
-    directory = ROOT / "test_data"
-    path = directory / f"{name}.yaml"
-    if path.is_symlink() or directory.is_symlink():
-        raise ValueError("cases 不接受符号链接")
-    rows = read_mapping_or_list(path)
-    if not isinstance(rows, list) or not rows:
-        raise ValueError(f"{path.name} 顶层应为非空列表")
-
-    cases = {}
-    for index, row in enumerate(rows, 1):
-        where = f"{path.name} 第 {index} 项"
-        if not isinstance(row, dict) or not row:
-            raise ValueError(f"{where} 应为非空字典")
-        case_id = row.get("id")
-        if not valid_identifier(case_id):
-            raise ValueError(f"{where} 需要合法的字符串 id")
-        if case_id in cases:
-            raise ValueError(f"{where} 的 id 重复")
-        if not isinstance(row.get("enabled", True), bool):
-            raise ValueError(f"{where} 的 enabled 应为布尔值")
-        cases[case_id] = row
-    return cases
+    data = load_dataset(name, root=ROOT)
+    rows = [data] if isinstance(data, dict) else data
+    return {row["id"]: row for row in rows}
 
 
 def pytest_generate_tests(metafunc):

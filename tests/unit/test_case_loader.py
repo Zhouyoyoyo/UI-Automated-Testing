@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.data import load_dataset
 from hooks import cases
 
 
@@ -38,6 +39,44 @@ def test_no_paths_in_marker(name):
         cases._load_cases(name)
 
 
+@pytest.mark.parametrize(
+    ("source", "expected", "message"),
+    [
+        ("- id: row", dict, "顶层应为字典"),
+        ("id: single", list, "顶层应为非空列表"),
+        ("{}", dict, "非空字典"),
+        ("note: private", dict, "字符串 id"),
+        ("id: single\nenabled: 'false'\nnote: private", dict, "布尔值"),
+    ],
+    ids=["list-as-dict", "dict-as-list", "empty-dict", "missing-id", "quoted-flag"],
+)
+def test_dataset_shape_and_single_row_fields(tmp_path, source, expected, message):
+    (tmp_path / "test_data").mkdir()
+    (tmp_path / "test_data/demo.yaml").write_text(source, encoding="utf-8")
+    with pytest.raises(ValueError, match=message) as exc:
+        load_dataset("demo", expected=expected, root=tmp_path)
+    assert "demo.yaml" in str(exc.value)
+    assert "private" not in str(exc.value)
+
+
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
+def test_dataset_rejects_symlinks(tmp_path, directory):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "demo.yaml").write_text("id: valid", encoding="utf-8")
+    link = tmp_path / "test_data"
+    if not directory:
+        link.mkdir()
+        link /= "demo.yaml"
+        outside /= "demo.yaml"
+    try:
+        link.symlink_to(outside, target_is_directory=directory)
+    except (NotImplementedError, OSError):
+        pytest.skip("当前文件系统或账户不支持创建符号链接")
+    with pytest.raises(ValueError, match="符号链接"):
+        load_dataset("demo", root=tmp_path)
+
+
 def test_marker_requires_one_dataset_and_case_fixture():
     marker = pytest.mark.cases("rows").mark
     definition = SimpleNamespace(iter_markers=lambda _: [marker])
@@ -55,6 +94,9 @@ def test_case_ids_skip_and_data_isolation(tmp_path):
     (tmp_path / "test_data/rows.yaml").write_text(
         "- {id: normal, notes: [private]}\n- {id: later, enabled: false}", encoding="utf-8"
     )
+    (tmp_path / "test_data/single.yaml").write_text(
+        "id: single\nform: {note: private}", encoding="utf-8"
+    )
     (tmp_path / "conftest.py").write_text(
         "from pathlib import Path\nfrom hooks import cases\n"
         "cases.ROOT = Path(__file__).parent\npytest_plugins = ['hooks.cases']\n",
@@ -69,6 +111,12 @@ import pytest
 def test_form(case, request, repeat):
     assert request.node.callspec.params["case"] == case["id"] == "normal"
     assert case["notes"].pop() == "private"
+
+@pytest.mark.cases("single")
+def test_single(case, request):
+    assert request.node.callspec.params["case"] == case["id"] == "single"
+    assert case["form"]["note"] == "private"
+    assert ("case_id", "single") in request.node.user_properties
 """,
         encoding="utf-8",
     )
@@ -87,7 +135,14 @@ def test_form(case, request, repeat):
         json.loads(p.read_text(encoding="utf-8"))
         for p in (tmp_path / "results").glob("*-result.json")
     ]
-    assert sorted(r["status"] for r in reports) == ["passed", "passed", "skipped", "skipped"]
+    results = []
     for report in reports:
         params = {p["name"]: p["value"] for p in report["parameters"]}
-        assert params["case"] in {"'normal'", "'later'"}
+        results.append((params["case"], report["status"]))
+    assert sorted(results) == [
+        ("'later'", "skipped"),
+        ("'later'", "skipped"),
+        ("'normal'", "passed"),
+        ("'normal'", "passed"),
+        ("'single'", "passed"),
+    ]

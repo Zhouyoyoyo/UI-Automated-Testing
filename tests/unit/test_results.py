@@ -1,9 +1,12 @@
 import json
+import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import allure
 import pytest
 
-from hooks.results import Results, pytest_runtest_setup
+from hooks.results import BusinessReport, Results, pytest_runtest_setup, render_html
 
 
 def report(when, outcome="passed", nodeid="test_demo", rerun=0, **props):
@@ -41,6 +44,8 @@ def test_interleaved_workers_and_rerun(tmp_path):
     }
     first, second = data["cases"][0]["attempts"]
     assert first["screenshot"] == "images/first.png"
+    assert first["screenshots"] == [{"path": "images/first.png"}]
+    assert "screenshot" not in results.history["test_demo"][1]
     assert first["status"] == "failed" and first["duration_s"] == 0.3
     assert "screenshot" not in second and second["login_status"] == "success"
     assert second["status"] == "passed"
@@ -114,7 +119,7 @@ def test_actions_and_screenshots_are_scoped_per_attempt(tmp_path):
         {"driver": "seller", "window": "商品", "path": "screenshots/a b.png"},
     ]
     for event in [
-        report("setup", actions=[action(1)]),
+        report("setup", actions=[action(1)], screenshot="screenshots/fallback.png"),
         report(
             "call",
             "rerun",
@@ -187,3 +192,64 @@ def test_rerun_resets_action_log():
     )
     pytest_runtest_setup(item)
     assert item.user_properties == [("id", "A")]
+
+
+def test_business_result_is_scoped_to_each_attempt(tmp_path, monkeypatch, caplog):
+    attach = Mock()
+    monkeypatch.setattr(allure, "attach", attach)
+    node = SimpleNamespace(nodeid="test_demo", user_properties=[("case_id", "order-1")])
+    # 离线环境可以与演示同名，仍然只应导出通用字段。
+    results = Results(tmp_path, runtime={"environment": "baidu-live"})
+    with caplog.at_level(logging.INFO):
+        BusinessReport(node).result(status="pending", message="等待 <审批>")
+    attach.assert_called_once_with("等待 <审批>", "业务结果", allure.attachment_type.TEXT)
+    assert "pending" in caplog.text and "等待 <审批>" in caplog.text
+    results.pytest_runtest_logreport(report("call", "rerun", **dict(node.user_properties)))
+
+    node.execution_count = 2
+    pytest_runtest_setup(node)
+    assert node.user_properties == [("case_id", "order-1")]
+    BusinessReport(node).result("approved", "已通过", title="审批结果")
+    attach.assert_called_with("已通过", "审批结果", allure.attachment_type.TEXT)
+    results.pytest_runtest_logreport(report("call", rerun=1, **dict(node.user_properties)))
+
+    data = results.summary()
+    case = data["cases"][0]
+    assert case["status"] == "flaky"
+    first, last = case["attempts"]
+    assert first["business_message"] == "等待 <审批>"
+    assert last["business_message"] == "已通过" and last["business_status"] == "approved"
+    assert "login_message" not in last and "login_status" not in last
+    html = render_html(data)
+    assert "环境 baidu-live" in html and "个 worker" not in html
+    assert "pending · 等待 &lt;审批&gt;" in html and "approved · 已通过" in html
+
+
+def test_baidu_export_and_legacy_report_reading(tmp_path):
+    results = Results(tmp_path, runtime={"environment": "baidu-live"}, live=True)
+    results.pytest_runtest_logreport(
+        report(
+            "call",
+            "failed",
+            business_status="failed",
+            business_message="已拒绝",
+            screenshots=[dict(driver="user", window="main", path="screenshots/1.png")],
+        )
+    )
+    data = results.summary()
+    attempt = data["cases"][0]["attempts"][0]
+    assert attempt["screenshot"] == "screenshots/1.png"
+    assert attempt["login_status"] == "failed" and attempt["login_message"] == "已拒绝"
+    internal = results.history["test_demo"][1]
+    assert not {"screenshot", "login_message", "login_status"}.intersection(internal)
+
+    # 模拟只存旧字段的历史报告，渲染不应向输入字典回填派生字段。
+    del (
+        data["runtime"],
+        attempt["business_message"],
+        attempt["business_status"],
+        attempt["screenshots"],
+    )
+    html = render_html(data)
+    assert "已拒绝" in html and html.count('href="screenshots/1.png"') == 1
+    assert "screenshots" not in attempt and "business_message" not in attempt

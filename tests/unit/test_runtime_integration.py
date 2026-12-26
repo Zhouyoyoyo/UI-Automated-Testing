@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def run_suite(tmp_path):
     for name in ("config.yaml", "pyproject.toml", "conftest.py"):
         shutil.copyfile(ROOT / name, tmp_path / name)
-    for name in ("core", "fixtures", "hooks"):
+    for name in ("core", "fixtures", "hooks", "report"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
 
     # 主进程和所有 worker 都替换 SMTP。若 worker 重复投递也会留下记录。
@@ -72,16 +72,23 @@ email:
 def test_yaml_parallel_rerun_sends_one_final_report(run_suite, tmp_path):
     run_suite("""
 import os
+from core.config import current_settings
 
-def test_retry(request, pytestconfig):
+def test_retry(request, pytestconfig, report):
+    settings = current_settings()
+    assert settings.browser.name == settings["browser"]["name"] == "firefox"
+    assert settings.browser.headed and settings.browser.slowmo_ms == 50
+    assert settings.execution.workers == 2 and settings.execution.trace_on_failure
+    assert settings.execution.reruns == 1 and settings.execution.reruns_delay_s == 0.1
     assert os.environ["PYTEST_XDIST_WORKER_COUNT"] == "2"
     assert pytestconfig.option.browser == "firefox" and pytestconfig.option.ui_trace
     if request.node.execution_count == 1:
+        report.result("pending", "等待响应")
         raise TimeoutError("模拟短暂超时")
     assert request.node.execution_count == 2
 
-def test_other():
-    pass
+def test_other(report):
+    report.result(status="approved", message="订单 42 审批通过")
 """)
     data = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
     assert data["runtime"]["workers"] == 2
@@ -90,13 +97,25 @@ def test_other():
     assert data["counts"]["flaky"] == data["counts"]["passed"] == 1
     retry = next(case for case in data["cases"] if case["status"] == "flaky")
     assert [a["status"] for a in retry["attempts"]] == ["failed", "passed"]
+    assert retry["attempts"][0]["business_status"] == "pending"
+    assert "business_message" not in retry["attempts"][1]
+    other = next(case for case in data["cases"] if case["status"] == "passed")
+    assert other["attempts"][0]["business_message"] == "订单 42 审批通过"
+    assert "login_status" not in other["attempts"][0]
     assert (tmp_path / "sent.txt").read_text().splitlines() == ["master 1"]
 
 
 def test_cli_can_override_nonzero_and_true_defaults(run_suite, tmp_path):
     run_suite(
         """
+from core.config import current_settings
+
 def test_options(pytestconfig, worker_id):
+    settings = current_settings()
+    assert settings.browser.name == "webkit" and not settings.browser.headed
+    assert settings.browser.slowmo_ms == settings.execution.workers == 0
+    assert settings.execution.reruns == settings.execution.reruns_delay_s == 0
+    assert not settings.email.enabled and not settings.execution.trace_on_failure
     opts = pytestconfig.option
     assert worker_id == "master" and not opts.reruns and not opts.ui_trace
     assert opts.reruns_delay == 0
@@ -111,7 +130,33 @@ def test_options(pytestconfig, worker_id):
         "--headless",
         "--slowmo=0",
     )
+    runtime = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))["runtime"]
+    assert runtime["browser"] == "webkit" and not runtime["headed"]
+    assert runtime["slowmo_ms"] == runtime["workers"] == runtime["reruns"] == 0
+    assert not runtime["trace_on_failure"]
     assert not (tmp_path / "sent.txt").exists()
+
+
+def test_effective_worker_cap_and_forced_retry_count(run_suite, tmp_path):
+    run_suite(
+        """
+from core.config import current_settings
+
+def test_worker(request):
+    assert current_settings().execution.workers == 1
+    assert current_settings().execution.reruns == 1
+    if request.node.execution_count == 1:
+        raise TimeoutError("模拟可恢复错误")
+""",
+        "-n2",
+        "--maxprocesses=1",
+        "--reruns=3",
+        "--force-reruns=1",
+        "--no-email",
+    )
+    summary = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
+    assert summary["runtime"]["workers"] == summary["runtime"]["reruns"] == 1
+    assert summary["counts"]["flaky"] == 1
 
 
 def test_live_disables_yaml_retries_and_rejects_explicit_parallelism(run_suite):
@@ -123,7 +168,13 @@ def test_offline(case):
     pass
 
 @pytest.mark.live
-def test_demo(pytestconfig, worker_id):
+def test_demo(pytestconfig, worker_id, env):
+    from core.config import current_settings
+    settings = current_settings()
+    assert settings.live and settings.environment == env
+    assert env.name == "baidu-live" and env.base_url is None and not env.variables
+    assert settings.execution.workers == settings.execution.reruns == settings.execution.reruns_delay_s == 0
+    assert not settings.execution.trace_on_failure and not settings.retry
     opts = pytestconfig.option
     assert worker_id == "master" and not opts.reruns and not opts.ui_trace
 """
@@ -203,6 +254,9 @@ import pytest
 
 @pytest.mark.cases("rows")
 def test_form(env, case, request):
+    from core.config import current_settings
+    assert current_settings().environment == env
+    assert current_settings().environment.base_url == "https://qa.example.invalid/"
     assert env.name == "qa" and env.variables["shop"] == "private-shop"
     assert case["input"].pop() == "private-value"
     assert request.node.execution_count == 2

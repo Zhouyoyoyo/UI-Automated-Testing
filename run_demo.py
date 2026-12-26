@@ -6,7 +6,7 @@ import sys
 import webbrowser
 
 from core.config import REPORTS, ROOT, load_settings, resolve_browser
-from hooks.mail import validate_email
+from report.mail import validate_email
 
 
 def main(offline: bool) -> int:

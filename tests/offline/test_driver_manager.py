@@ -25,32 +25,31 @@ def mount(driver):
 
 
 def test_two_users_share_browser_but_not_identity(drivers, driver, page):
-    reviewer = drivers.new("reviewer")
-    assert drivers.default is driver and drivers["reviewer"] is reviewer
-    assert reviewer.context is not driver.context
-    assert reviewer.context.browser is driver.context.browser
+    reviewer = BasePage(drivers.new("reviewer"))
+    assert drivers.default is driver and drivers["reviewer"] is reviewer.driver
+    assert reviewer.page.context is not driver.context
+    assert reviewer.page.context.browser is driver.context.browser
     author = BasePage(page)
     assert author.driver is driver
-    for session in (driver, reviewer):
+    for session in (driver, reviewer.driver):
         mount(session)
     author.goto(SITE)
     author.page.evaluate("localStorage.role='author';document.cookie='role=author'")
-    other = author.on_driver("reviewer")
-    other.goto(SITE)
-    assert other.page.evaluate("[localStorage.role,document.cookie]") == [None, ""]
-    other.page.evaluate("localStorage.role='reviewer'")
+    reviewer.goto(SITE)
+    assert reviewer.page.evaluate("[localStorage.role,document.cookie]") == [None, ""]
+    reviewer.page.evaluate("localStorage.role='reviewer'")
     author.fill(page.locator("input"), "one")
-    other.fill(other.page.locator("input"), "two")
+    reviewer.fill(reviewer.page.locator("input"), "two")
     assert author.value(page.locator("input")) == "one"
-    assert other.value(other.page.locator("input")) == "two"
-    assert author.page is driver.page and other.driver is reviewer
+    assert reviewer.value(reviewer.page.locator("input")) == "two"
+    assert author.page is driver.page and reviewer.page is reviewer.driver.page
     with pytest.raises(ValueError, match="其他窗口"):
-        author.click(other.page.locator("button"))
+        author.click(reviewer.page.locator("button"))
     with pytest.raises(ValueError, match="不同窗口"):
-        BasePage(page, other.page.main_frame)
+        BasePage(page, reviewer.page.main_frame)
     rows = [r for r in driver.log.records if r["action"] == "填写"]
     assert [r["driver"] for r in rows] == ["default", "reviewer"]
-    assert author.driver is not other.driver and author.log is other.log
+    assert author.driver is not reviewer.driver and author.log is reviewer.log
 
 
 def test_context_defaults_and_per_user_override(drivers):
@@ -65,18 +64,24 @@ def test_context_defaults_and_per_user_override(drivers):
     assert reviewer.new_tab("detail").viewport_size == alternative
 
 
-def test_get_page_pins_selected_window_and_keeps_shared_log(drivers, page):
-    source = BasePage(page)
-    peer = drivers.new("reviewer")
-    detail = peer.new_tab("detail")
-    target = source.get_page(BasePage, driver="reviewer")
-    peer.switch_to("main")
+def test_get_page_pins_selected_window_and_keeps_shared_log(drivers, ui):
+    reviewer = BasePage(drivers.new("reviewer"))
+    reviewer.page.set_content("<title>审批首页</title>")
+    detail = reviewer.driver.new_tab("detail")
+    detail.set_content("<title>审批详情</title>")
 
-    assert target.driver is peer and target.page is detail
-    assert target.log is source.log
+    # 省略窗口名时，跨用户调用绑定的是调用当时选中的窗口。
+    target = ui.get_page(BasePage, driver="reviewer")
+    assert reviewer.title() == "审批首页"
+    reviewer.driver.switch_to("main")
+    assert target.title() == "审批详情"
+    assert target.driver is reviewer.driver and target.page is detail
     assert target.get_page(BasePage).page is detail
-    assert source.on_driver("reviewer").page is peer.window("main")
-    assert target.on_window("main").page is peer.window("main")
+    assert ui.on_driver("reviewer").page is reviewer.page
+    assert target.on_window("main").page is reviewer.page
+    assert target.log is reviewer.log is ui.log
+    reads = [(r["driver"], r["window"]) for r in ui.log.records if r["action"] == "读取页面标题"]
+    assert reads == [("reviewer", "main"), ("reviewer", "detail")]
 
 
 def test_get_page_never_falls_back_on_invalid_input(driver):
@@ -195,9 +200,8 @@ def test_nested_frames_return_to_root(page):
 def test_direct_driver_lifecycle_and_navigation(browser):
     with DriverManager(browser) as sessions:
         assert sessions.browser_config is current_settings()["browser"]
-        user = sessions.new("a")
-        mount(user)
-        ui = BasePage(user)
+        ui = BasePage(sessions.new("a"))
+        mount(ui.driver)
         ui.goto(SITE)
         ui.click(ui.page.locator("a"))
         ui.wait_url(SITE + "next")
@@ -237,12 +241,11 @@ def test_explicit_storage_copy_is_independent(driver, drivers):
     first = BasePage(driver)
     first.goto(SITE)
     first.page.evaluate("document.cookie='theme=dark'; localStorage.theme='dark'")
-    copied = drivers.new("copy", storage_state=driver.storage_state())
-    mount(copied)
-    copy = first.on_driver("copy")
+    copy = BasePage(drivers.new("copy", storage_state=driver.storage_state()))
+    mount(copy.driver)
     copy.goto(SITE)
     assert copy.page.evaluate("[document.cookie,localStorage.theme]") == ["theme=dark", "dark"]
-    copied.clear_cookies()
+    copy.driver.clear_cookies()
     assert copy.page.evaluate("document.cookie") == ""
     assert first.page.evaluate("document.cookie") == "theme=dark"
     assert "theme=dark" not in driver.log.jsonl()

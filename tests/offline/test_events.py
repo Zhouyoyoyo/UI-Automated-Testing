@@ -5,11 +5,8 @@ import re
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from core.base_page import BasePage
 
-
-def test_native_dialogs_and_delayed_prompt(page):
-    ui = BasePage(page)
+def test_native_dialogs_and_delayed_prompt(page, ui):
     page.set_content("""
       <button id="info" onclick="alert('ready')">alert</button>
       <button id="ask" onclick="window.answer = confirm('continue?')">confirm</button>
@@ -27,8 +24,7 @@ def test_native_dialogs_and_delayed_prompt(page):
     assert page.evaluate("window.answer") == "Demo"
 
 
-def test_unexpected_dialog_dismissed_and_reported(page):
-    ui = BasePage(page)
+def test_unexpected_dialog_dismissed_and_reported(page, ui):
     page.set_content("""
       <button id="ask" onclick="window.answer = confirm('example')">confirm</button>
       <button id="twice" onclick="alert('first');alert('second')">two</button>
@@ -46,9 +42,7 @@ def test_unexpected_dialog_dismissed_and_reported(page):
     assert page.evaluate("window.answer") is True
 
 
-def test_dialog_listener_removed_after_timeout_and_trigger_error(page):
-    ui = BasePage(page)
-
+def test_dialog_listener_removed_after_timeout_and_trigger_error(page, ui):
     def broken():
         raise ValueError("trigger failed")
 
@@ -60,7 +54,7 @@ def test_dialog_listener_removed_after_timeout_and_trigger_error(page):
     assert page.evaluate("confirm('next')") is False
 
 
-def test_cancel_beforeunload(page):
+def test_cancel_beforeunload(page, ui):
     page.route(
         "**/*",
         lambda route: route.fulfill(
@@ -71,12 +65,11 @@ def test_cancel_beforeunload(page):
     )
     page.goto("https://events.example.invalid/")
     page.evaluate("window.originalDocument = true")
-    BasePage(page).handle_dialog(page.get_by_role("button"), kind="beforeunload", accept=False)
+    ui.handle_dialog(page.get_by_role("button"), kind="beforeunload", accept=False)
     assert page.evaluate("window.originalDocument") is True
 
 
-def test_html_modal(page):
-    ui = BasePage(page)
+def test_html_modal(page, ui):
     page.set_content("""
       <dialog open><button onclick="this.parentElement.close()">close</button></dialog>
     """)
@@ -85,8 +78,7 @@ def test_html_modal(page):
     assert modal.is_hidden()
 
 
-def test_file_chooser_and_download(page, tmp_path):
-    ui = BasePage(page)
+def test_file_chooser_and_download(page, ui, tmp_path):
     page.set_content("""
       <input type="file" hidden>
       <button onclick="document.querySelector('input').click()">upload</button>
@@ -103,7 +95,7 @@ def test_file_chooser_and_download(page, tmp_path):
     assert path.read_bytes() == b"example"
 
 
-def test_wait_for_response_on_bound_page(page):
+def test_wait_for_response_on_bound_page(page, ui):
     def respond(route):
         if route.request.url.endswith("/data"):
             route.fulfill(json={"ok": True})
@@ -114,7 +106,6 @@ def test_wait_for_response_on_bound_page(page):
 
     page.route("**/*", respond)
     page.goto("https://events.example.invalid/")
-    ui = BasePage(page)
     result = ui.wait_response(page.get_by_role("button"), "**/data")
     assert result.json() == {"ok": True}
     with pytest.raises(PlaywrightTimeout, match="超时"):

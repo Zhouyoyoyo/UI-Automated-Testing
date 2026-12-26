@@ -42,8 +42,9 @@ class Driver:
     def _sync(self) -> None:
         # 也能发现由页面脚本或原生 API 创建的标签。关闭后的旧对象不会被自动改绑。
         self._windows = {n: p for n, p in self._windows.items() if not p.is_closed()}
+        known = set(self._windows.values())
         for page in self.context.pages:
-            if page not in self._windows.values() and not page.is_closed():
+            if page not in known and not page.is_closed():
                 self._serial += 1
                 while f"tab-{self._serial}" in self._windows:
                     self._serial += 1
@@ -83,7 +84,7 @@ class Driver:
         raise ValueError("页面已关闭或不属于此会话")
 
     def _reserve(self, name: str) -> None:
-        _check_name(name)
+        # 入口在写日志前已校验别名，此处检查是否与现有窗口冲突。
         if name in self.windows:
             raise ValueError(f"窗口别名 {name} 已存在")
 

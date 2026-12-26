@@ -3,6 +3,35 @@
 import pytest
 
 from flows.baidu_login import BaiduLoginFlow
+from pages.baidu_home import BaiduHome
+
+
+@pytest.mark.parametrize("control", ['<a href="#">登录</a>', "<button>登录</button>"])
+def test_fallback_login_entry_also_blocks_success(page, control):
+    # 同时存在用户菜单和备用入口时，必须等入口消失才算登录成功。
+    html = f"""<meta charset="utf-8"><span id="s-top-username">用户</span>
+        <button hidden>登录</button><div onclick="this.remove()">{control}</div>"""
+    page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+    home = BaiduHome(page)
+    home.open("https://www.baidu.com/")
+    assert not home.signed_in()
+    home.open_login()
+    assert home.signed_in()
+
+
+def test_challenge_instead_of_password_form(page, baidu_stub):
+    submissions = baidu_stub()
+    page.add_init_script("""
+      document.addEventListener('DOMContentLoaded', () => {
+        document.querySelector('#login p').onclick = () => {
+          document.querySelector('#login').insertAdjacentHTML('beforeend', '<input name="verifyCode">');
+        };
+      });
+    """)
+    result = BaiduLoginFlow(page).run()
+    assert result.status == "challenge"
+    assert page.locator('[name="verifyCode"]').count() == 1
+    assert not submissions
 
 
 @pytest.mark.parametrize(

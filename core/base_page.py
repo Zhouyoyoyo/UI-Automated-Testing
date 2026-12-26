@@ -1,6 +1,6 @@
 """绑定具体窗口的页面对象，共用动作日志、等待、断言、导航和页面事件。"""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Self, TypeVar
@@ -18,7 +18,8 @@ PageT = TypeVar("PageT", bound="BasePage")
 
 
 class BasePage(ElementActions, PageEvents):
-    locators: str | None = None
+    # 小页面直接声明定位表，复杂页面给出 YAML 文件名。两种写法共用 find()。
+    locators: str | Mapping[str, str | Mapping[str, str]] | None = None
 
     def __init__(self, page: Page | Driver, frame: Frame | FrameLocator | None = None):
         # 只在构造时读取当前窗口。其他用户切换窗口不能改变已创建的 Page Object。
@@ -33,13 +34,14 @@ class BasePage(ElementActions, PageEvents):
             if bound is not self.page:
                 raise ValueError("iframe 和页面分属不同窗口")
         self.root = frame or self.page.main_frame
-        self.elements = load_yaml(f"locators/{self.locators}.yaml") if self.locators else {}
+        rules = self.locators or {}
+        self.elements = load_yaml(f"locators/{rules}.yaml") if isinstance(rules, str) else rules
         self.log = self.driver.log if self.driver else ActionLog()
         self.window_name = self.driver.name_of(self.page) if self.driver else "standalone"
 
     @contextmanager
     def action(self, name: str, target: Target | None = None) -> Iterator[None]:
-        """只记录 YAML 中的定位键，原生 Locator 不序列化选择器或文本。"""
+        """只记录已声明的定位键，原生 Locator 不序列化选择器或文本。"""
         label = ""
         if isinstance(target, str):
             label = target if target in self.elements else "未知定位键"
@@ -56,12 +58,14 @@ class BasePage(ElementActions, PageEvents):
             yield
 
     def find(self, key: str) -> Locator:
-        # 仅缓存 YAML 配置，Locator 按当前 DOM 重新解析，支持页面重绘。
+        # 只共享定位规则，不能跨用户、窗口或 iframe 缓存 Locator。
+        if key not in self.elements:
+            raise KeyError(f"{type(self).__name__} 未定义该定位键，可用键为 {tuple(self.elements)}")
         entry = self.elements[key]
         if isinstance(entry, str):
             item = self.root.locator(entry)
         elif "role" in entry:
-            item = self.root.get_by_role(entry["role"], name=entry["name"], exact=True)
+            item = self.root.get_by_role(entry["role"], name=entry.get("name"), exact=True)
         elif "text" in entry:
             item = self.root.get_by_text(entry["text"], exact=True)
         elif "placeholder" in entry:
@@ -71,7 +75,7 @@ class BasePage(ElementActions, PageEvents):
         elif "test_id" in entry:
             item = self.root.get_by_test_id(entry["test_id"])
         else:
-            raise ValueError(f"不支持的定位配置 {self.locators}.{key}")
+            raise ValueError(f"不支持的定位配置 {type(self).__name__}.{key}")
         return item.describe(key)
 
     def visible(self, key: str) -> Locator:

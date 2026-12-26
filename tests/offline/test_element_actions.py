@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from components.baidu_login import BaiduLoginPanel
+from business.baidu.login_panel import BaiduLoginPanel
 from core.base_page import BasePage
 
 

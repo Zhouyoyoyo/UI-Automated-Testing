@@ -1,8 +1,9 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
-from core.login import LoginCase, LoginResult, is_baidu_page
+from business.baidu import models
+from business.baidu.models import LoginCase, LoginResult, is_baidu_page
 
 
 def test_ephemeral_data_and_redaction():
@@ -22,8 +23,11 @@ def test_ephemeral_data_and_redaction():
     "invalid",
     [
         {"password_length": 2},
+        {"password_length": 16.5},
         {"account_prefix": "@"},
+        {"account_prefix": None},
         {"result_timeout_ms": 0},
+        {"result_timeout_ms": True},
         {"url": "https://example.invalid/"},
     ],
 )
@@ -45,3 +49,18 @@ def test_site_boundary():
     assert not is_baidu_page("https://www.baidu.com.example.invalid/")
     assert not is_baidu_page("https://www.baidu.com@example.invalid/")
     assert not is_baidu_page("http://www.baidu.com/")
+
+
+@pytest.mark.parametrize("change", ["missing", "unknown", "enabled"])
+def test_login_model_rejects_wrong_fields_without_echoing_input(monkeypatch, change):
+    data = asdict(LoginCase.load())
+    if change == "missing":
+        del data["password_length"]
+    elif change == "unknown":
+        data["private-key"] = "private-value"
+    else:
+        data["enabled"] = False
+    monkeypatch.setattr(models, "load_dataset", lambda *args, **kwargs: data)
+    with pytest.raises(ValueError, match="baidu_login.yaml 字段") as exc:
+        LoginCase.load()
+    assert "private" not in str(exc.value)

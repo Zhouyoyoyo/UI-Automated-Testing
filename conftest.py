@@ -4,16 +4,16 @@ from math import isfinite
 
 import pytest
 
-from core.config import BROWSERS, SETTINGS, current_environment, load_settings, resolve_browser
-from hooks.mail import validate_email
+from core.config import (
+    BROWSERS,
+    SETTINGS,
+    current_settings,
+    load_settings,
+    resolve_browser,
+)
+from report.mail import validate_email
 
 pytest_plugins = ["fixtures.browser", "hooks.cases", "hooks.retry", "hooks.results"]
-
-
-@pytest.fixture
-def env():
-    """获取当前环境的名称、入口地址和独立的业务变量副本。"""
-    return current_environment()
 
 
 def pytest_addoption(parser):
@@ -32,38 +32,27 @@ def pytest_addoption(parser):
     group.addoption("--no-email", action="store_true", help="本次不发送报告邮件")
 
 
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_cmdline_main(config):
-    # xdist 在 pytest_configure 之前就根据 -n 计算进程数，必须先填入默认值。
+def _runtime_settings(config):
+    # xdist 计算进程数之前填入 YAML 默认值。显式 0、False 也必须覆盖默认值。
     opt = config.option
-    try:
-        settings = load_settings(opt.ui_config, env=opt.env)
-        if opt.no_email:
-            settings["email"]["enabled"] = False
-        validate_email(settings["email"])
-    except ValueError as exc:
-        raise pytest.UsageError(str(exc)) from None
-    browser, execution = settings["browser"], settings["execution"]
-    opt.browser = resolve_browser(opt.browser or browser["name"])
-    if opt.headed is None:
-        opt.headed = browser["headed"]
-    if opt.slowmo is None:
-        opt.slowmo = browser["slowmo_ms"]
+    settings = load_settings(opt.ui_config, env=opt.env)
+    if opt.no_email:
+        settings.email["enabled"] = False
+    validate_email(settings.email)
+    browser, execution = settings.browser, settings.execution
+    opt.browser = browser["name"] = resolve_browser(opt.browser or browser.name)
+    opt.headed = browser["headed"] = browser.headed if opt.headed is None else opt.headed
+    opt.slowmo = browser["slowmo_ms"] = browser.slowmo_ms if opt.slowmo is None else opt.slowmo
     if opt.ui_trace is None:
-        opt.ui_trace = not opt.live and execution["trace_on_failure"]
+        opt.ui_trace = not opt.live and execution.trace_on_failure
+    worker = getattr(config, "workerinput", None)
     if not opt.live:
-        # 子进程也需要重跑和浏览器参数，但只有主进程决定是否创建 worker。
-        if (
-            not hasattr(config, "workerinput")
-            and not opt.collectonly
-            and opt.numprocesses is None
-            and not opt.tx
-        ):
-            opt.numprocesses = execution["workers"] or None
+        if worker is None and not opt.collectonly and opt.numprocesses is None and not opt.tx:
+            opt.numprocesses = execution.workers or None
         if opt.reruns is None:
-            opt.reruns = execution["reruns"] or None
+            opt.reruns = execution.reruns or None
         if opt.reruns_delay is None:
-            opt.reruns_delay = execution["reruns_delay_s"]
+            opt.reruns_delay = execution.reruns_delay_s
     if opt.slowmo < 0:
         raise pytest.UsageError("--slowmo 不能为负数")
     if isinstance(opt.numprocesses, int) and opt.numprocesses < 0:
@@ -77,12 +66,35 @@ def pytest_cmdline_main(config):
             raise pytest.UsageError("百度演示仅允许单次串行执行，请移除并发和重跑选项")
         if opt.ui_trace:
             raise pytest.UsageError("为避免记录输入内容，真实登录演示不启用 Trace")
-        opt.force_reruns = 0
+        opt.force_reruns = opt.reruns_delay = 0
+        settings.update(live=True, environment="baidu-live")
+        settings["environments"]["baidu-live"] = {"base_url": None, "variables": {}}
+        settings.retry.clear()
+    execution.update(
+        workers=worker["workercount"] if worker else opt.numprocesses or 0,
+        reruns=opt.force_reruns if opt.force_reruns is not None else opt.reruns or 0,
+        reruns_delay_s=opt.reruns_delay or 0,
+        trace_on_failure=opt.ui_trace,
+    )
+    return settings
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_cmdline_main(config):
+    try:
+        settings = _runtime_settings(config)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
     token = SETTINGS.set(settings)
     try:
         return (yield)
     finally:
         SETTINGS.reset(token)
+
+
+def pytest_xdist_setupnodes(specs):
+    # auto、--maxprocesses 与 --tx 展开后，主进程也使用实际节点数。
+    current_settings().execution["workers"] = len(specs)
 
 
 @pytest.hookimpl(tryfirst=True)

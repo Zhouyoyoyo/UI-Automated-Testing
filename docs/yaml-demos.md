@@ -56,9 +56,11 @@ def test_save_note(ui, case):
   expected: "已保存「收货后，请复核！」"
 ```
 
-- 每个函数使用一个 `cases` 标记，填写 `test_data/` 下的文件名，省略 `.yaml`。文件顶层为非空列表，每行需有唯一字符串 `id`。可选 `enabled: false` 会保留一条跳过记录。输入与预期字段由测试函数定义。
+- 每个函数使用一个 `cases` 标记，填写 `test_data/` 下的文件名，省略 `.yaml`。多行用非空列表，单行也可直接写 `{id: note-new, note: "你好", expected: "已保存「你好」"}`。每行需有唯一字符串 `id`。可选 `enabled: false` 会保留一条跳过记录。输入与预期字段由测试函数定义。
 - 环境名、文件名主体和行 ID 都以英文字母或数字开头，可含 `.`、`_` 和 `-`，最长 64 个字符。重复键、重复 ID、路径、无效开关等会在运行前报错。需要中文说明时，在行内添加 `description` 即可在用例中读取。
 - [数据插件](../hooks/cases.py) 收集时只将 ID 用作 Pytest 参数。每次取 `case` 都复制整行，修改嵌套数据不会影响重跑。只想检查收集结果时用 `python -m pytest tests/offline/test_yaml_cases.py --collect-only -q`。
+
+[统一数据入口](../core/data.py) 检查文件名、重复键、行标识和开关。文件及 `test_data` 目录不使用符号链接。单个有明确字段的业务场景可以像 [LoginCase.load()](../business/baidu/models.py) 一样调用 `load_dataset("baidu_login", expected=dict)`，再在业务模型中验证字段。`enabled` 是参数行开关，百度的单场景模型只接受自己的五个字段。
 
 ## 3. 按失败类型重跑
 
@@ -100,6 +102,7 @@ retry:
 | --- | --- |
 | HTML 页首及 JSON 的 `runtime.environment`、`runtime.retry` | 本轮选了哪个环境，默认允许哪些异常重跑 |
 | `cases[].nodeid`、`cases[].case_id` | 是哪条测试、哪行数据，能否用 nodeid 单独执行 |
+| `cases[].attempts[].business_status`、`business_message` | 这次尝试的业务状态和脱敏提示。审批成功的示例为 `approved` 和“订单 42 审批通过” |
 | `cases[].attempts[].failures` | 哪个阶段失败及类别，例如 `{"call": "timeout"}`。准备和清理对应 `setup`、`teardown` |
 | 失败尝试的 `retried`、后续尝试的动作与截图 | 是否真的进入下一轮，哪一步恢复，最终结果是否为 `flaky` |
 

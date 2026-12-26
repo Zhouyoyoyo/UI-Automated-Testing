@@ -37,9 +37,9 @@ def pytest_runtest_makereport(item, call):
     if report.failed:
         category = classify(call.excinfo.value if call.excinfo else None)
         report.user_properties.append(("failure_category", category))
-        limit = current_settings()["retry"][category]
+        limit = current_settings().retry.get(category, 0)
         attempt = getattr(item, "execution_count", 0)
-        if attempt and limit != "inherit" and attempt > limit and not item.config.option.live:
+        if attempt and limit != "inherit" and attempt > limit:
             # 采用公开的 flaky 条件，不修改异常、测试结果或插件内部计数。
             item.add_marker(pytest.mark.flaky(reruns=0, condition=False), append=False)
     return report

@@ -2,7 +2,7 @@
 
 用 **Python + Playwright + Pytest** 实现的 UI 自动化测试框架。示例从百度首页右上角的“登录”进入，切换到用户名登录，生成随机测试邮箱和密码，检查协议，提交一次并读取页面结果。
 
-[统一运行配置](config.yaml) · [多环境、数据参数化与分类重跑 Demo](docs/yaml-demos.md) · [参数优先级与报告邮件](docs/runtime-config.md) · [多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
+[编写新用例与旧项目迁移](docs/architecture.md) · [统一运行配置](config.yaml) · [多环境、数据参数化与分类重跑 Demo](docs/yaml-demos.md) · [参数优先级与报告邮件](docs/runtime-config.md) · [多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
 
 ## Windows 快速演示
 
@@ -98,6 +98,8 @@ author.expect_value("note", "申请审批")
 
 ## 结果怎么看
 
+需要让报告显示业务结论时，给函数增加 `report` 参数，在拿到结果后调用 `report.result(status="approved", message="订单 42 审批通过")`。提示只用可公开的文本。框架将它写入日志、Allure 和汇总报告，断言或 `pytest.fail()` 仍决定用例成败。可以对照[审批](tests/offline/test_environment.py)与[登录](tests/live/test_baidu_login.py)的写法。
+
 | 页面现象 | 业务结果 | 真实演示用例 |
 | --- | --- | --- |
 | 出现用户菜单，登录入口和密码表单已消失 | `success` | 通过 |
@@ -153,16 +155,17 @@ python -m pytest
 | 层级 | 代码入口 | 职责 |
 | --- | --- | --- |
 | 测试用例 | [tests/live](tests/live/test_baidu_login.py) | 选用例数据、调用业务流程、记录实际结果、决定通过或失败 |
-| 共享流程（按需） | [BaiduLoginFlow](flows/baidu_login.py) | 编排六个 Allure 步骤，在异常时保留失败阶段，返回业务结果 |
-| 页面与组件 | [BaiduHome](pages/baidu_home.py)、[BaiduLoginPanel](components/baidu_login.py) | 首页统一识别登录入口和用户菜单，组件处理表单、协议与验证提示。提交后只读取状态 |
+| 共享函数（按需） | [login](business/baidu/login.py) | 编排六个 Allure 步骤，在异常时保留失败阶段，返回业务结果 |
+| 页面与组件 | [BaiduHome](business/baidu/home.py)、[BaiduLoginPanel](business/baidu/login_panel.py) | 首页统一识别登录入口和用户菜单，组件处理表单、协议与验证提示。提交后只读取状态 |
 | 基类与定位器 | [BasePage](core/base_page.py)、[locators](locators/) | 类内定位表与 YAML 共用解析逻辑，按绑定的窗口或 iframe 定位 |
-| 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 百度示例从 YAML 加载参数，运行时生成账号密码，脱敏后报告 |
+| 数据 | [test_data](test_data/baidu_login.yaml)、[统一读取](core/data.py)、[LoginCase](business/baidu/models.py) | 百度示例从 YAML 加载参数，运行时生成账号密码，脱敏后报告 |
 | 通用操作 | [元素与断言](core/element_actions.py)、[弹窗和事件](core/events.py)、[动作日志](core/action_log.py) | 输入、选择、拖放、文件、原生弹窗和网页弹窗等动作统一记录 |
 | 多用户与窗口 | [DriverManager 和 Driver](core/driver.py) | 一个会话对应一个 Context，支持跨窗口操作、用户隔离和显式登录态复用 |
 | 数据驱动与重跑 | [参数展开](hooks/cases.py)、[失败分类](hooks/retry.py) | 收集时按行 ID 生成用例，每次执行拿独立的数据副本，失败后判断是否允许重跑 |
 | 运行配置 | [config.yaml](config.yaml)、[加载与校验](core/config.py)、[脚本入口](run_demo.py) | 维护项目默认值、局部覆盖和脚本启动选项 |
 | 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建会话管理器，结束后关闭 |
-| 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试通过，再按策略[投递邮件](hooks/mail.py) |
+| 报告钩子 | [hooks/results.py](hooks/results.py) | `report.result()` 记录业务结果，主进程按用例和尝试次数归并各阶段结果 |
+| 报告输出 | [HTML 渲染](report/render.py)、[模板](report/report.html)、[邮件](report/mail.py) | 本机报告保留证据链接，满足发送策略才生成独立的邮件视图 |
 | 回归验证 | [tests/offline](tests/offline/)、[tests/unit](tests/unit/) | 使用本地拦截页面覆盖交互分支，并独立测试数据与报告逻辑 |
 
 ### 新增用例需要维护哪些文件？
@@ -174,10 +177,10 @@ python -m pytest
 | 操作有业务规则 | 把模式识别、状态核对、异常处理等收进页面或组件方法。单纯转发一次点击通常可以省掉 |
 | 选择器多、页面经常改版 | 把定位表移至 `locators/` 的 YAML，原来的定位键和调用代码可以保持不变 |
 | 数据量大或需要独立维护 | 用 `@pytest.mark.cases("notes")` 和 `case` 读取 `test_data/notes.yaml`，新增同类场景只改 YAML |
-| 多个用例共同维护同一段流程 | 抽取共享 Flow，测试函数决定业务预期 |
+| 多个用例共同维护同一段流程 | 优先提取一个函数，测试函数决定业务预期 |
 
-例如 [四窗口示例](tests/offline/test_two_users_four_windows.py) 直接在测试函数里协调两名用户。[百度登录](flows/baidu_login.py) 则由多条用例共享，统一返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查提示和提交次数，[真实登录用例](tests/live/test_baidu_login.py)判定登录失败。
+例如 [四窗口示例](tests/offline/test_two_users_four_windows.py) 直接在测试函数里协调两名用户。[百度登录](business/baidu/login.py) 则由多条用例共享，统一返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查提示和提交次数，[真实登录用例](tests/live/test_baidu_login.py)判定登录失败。
 
-可复用页面放在 `pages/`，局部组件放在 `components/`。准备与清理逻辑放在函数级 fixture，并发写入时隔离各 worker 的数据。需要登录态时，可在相应测试目录覆盖 `storage_state` fixture，读取本地 `.auth/` 下已授权的状态文件。百度演示始终使用空白上下文。
+同一业务的页面、组件、模型和共享函数集中在 `business/<业务名>/`，可参考 [business/baidu](business/baidu/)。旧路径仍可导入，见[迁移表](docs/architecture.md#旧项目迁移)。准备与清理逻辑放在函数级 fixture，并发写入时隔离各 worker 的数据。需要登录态时，可在相应测试目录覆盖 `storage_state` fixture，读取本地 `.auth/` 下已授权的状态文件。百度演示始终使用空白上下文。
 
 [GitHub Actions](.github/workflows/offline.yml) 在拉取请求或手动触发时运行单元测试和离线浏览器测试，上传本次报告。真实登录演示由本地命令显式启动。

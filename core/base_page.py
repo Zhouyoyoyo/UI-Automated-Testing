@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Self
+from typing import Self, TypeVar
 
 from playwright.sync_api import Frame, FrameLocator, Locator, Page, Response, expect
 
@@ -13,6 +13,8 @@ from core.driver import Driver
 from core.element_actions import ElementActions, Target
 from core.events import PageEvents
 from core.evidence import masked_screenshot
+
+PageT = TypeVar("PageT", bound="BasePage")
 
 
 class BasePage(ElementActions, PageEvents):
@@ -96,15 +98,32 @@ class BasePage(ElementActions, PageEvents):
             raise RuntimeError("独立 Page 未注册会话，请使用 driver 或 page 夹具")
         return self.driver
 
+    def get_page(
+        self, page_cls: type[PageT], *, driver: str | None = None, window: str | None = None
+    ) -> PageT:
+        """在已有窗口的主文档创建指定类型的页面对象，不切换窗口或导航。
+
+        省略两个别名时沿用原对象绑定的窗口。只指定会话时，取该会话此刻选中的窗口。
+        """
+        with self.action("绑定页面对象"):
+            if not isinstance(page_cls, type) or not issubclass(page_cls, BasePage):
+                raise TypeError("page_cls 请传入 BasePage 或其子类")
+            if driver is None and window is None:
+                # Driver 的当前选择可以变化，已有页面对象始终持有原窗口的引用。
+                return page_cls(self.page)
+
+            session = self._session()
+            if driver is not None:
+                session = session.manager[driver]
+            target = session.window(window) if window is not None else session.page
+            return page_cls(target)
+
     def on_driver(self, name: str, window: str | None = None) -> Self:
         """显式操作同一用例的另一会话，不改变任一会话的活动窗口。"""
-        with self.action("绑定指定会话"):
-            other = self._session().manager[name]
-            return type(self)(other.window(window) if window is not None else other)
+        return self.get_page(type(self), driver=name, window=window)
 
     def on_window(self, name: str) -> Self:
-        with self.action("绑定指定窗口"):
-            return type(self)(self._session().window(name))
+        return self.get_page(type(self), window=name)
 
     def switch_window(self, name: str) -> Self:
         """在浏览器中切到前台并返回新对象，原对象仍固定在原窗口。"""

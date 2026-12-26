@@ -13,36 +13,48 @@ Playwright 将浏览器进程、用户会话和页面分开管理。本项目提
 
 **窗口绑定发生在创建页面对象时。** `BasePage(driver)` 取得此刻选中的窗口。之后调用 `driver.switch_to(...)`，原对象依然操作原窗口。将其他窗口的 Locator 传给当前对象会抛出异常。关闭窗口后应丢弃旧对象，即使别名被复用也不能继续操作。
 
-## 两个用户，三个窗口
+## 用 get_page 绑定已有窗口
 
-下面的用例可以直接放进 `tests/offline/` 运行。两个用户分别填写同名输入框，主用户再打开详情窗口。浏览器页面全部使用本地内容。
+`source.get_page(PageClass, *, driver=None, window=None)` 返回一个新的 `PageClass` 实例。传入继承 `BasePage` 的类，例如 `ReviewPage`。已有标签页会被复用，两个会话的窗口选择都保持不变。页面内容需要事先准备好，调用本身不会登录、跳转或创建标签页。
 
-```python
-from core.base_page import BasePage
+| 写法 | 新对象绑定的窗口 |
+| --- | --- |
+| `author.get_page(NotePage)` | `author` 创建时绑定的窗口，即使用户后来切到了别处 |
+| `author.get_page(NotePage, window="detail")` | `author` 所属用户的 `detail` |
+| `author.get_page(NotePage, driver="B")` | 用户 B 在调用这一刻选中的窗口，后续切换不影响这个对象 |
+| `author.get_page(ReviewPage, driver="B", window="detail")` | 用户 B 的 `detail`，使用审批页的定位规则和方法 |
 
+有明确目标时同时给出用户和窗口别名。`driver` 接收会话名，`window` 接收该会话中的窗口名。两者只在这次用例的管理器内查找。找不到别名会抛出 `KeyError`，来源窗口已关闭会抛出 `RuntimeError`，即使后来复用了窗口名也一样。未注册的原生 Page 可以在当前窗口创建对象，按别名查找需要已注册的会话。
 
-def test_author_and_reviewer(drivers, driver):
-    author = BasePage(driver)
-    drivers.new("reviewer")
-    reviewer = author.on_driver("reviewer")
-    for ui in (author, reviewer):
-        ui.page.set_content('<input aria-label="意见">')
+`get_page()` 从目标窗口的主文档开始。如果需要访问 iframe，在新对象上调用 `in_frame()`。已有的 `on_window("detail")` 和 `on_driver("B", window="detail")` 继续可用，它们保留调用方的页面类型。需要把窗口带到前台时使用 `switch_window()`。
 
-    author.fill(author.page.get_by_label("意见"), "申请复核")
-    reviewer.fill(reviewer.page.get_by_label("意见"), "审核通过")
+## 两个用户，四个窗口
 
-    driver.new_tab("details")
-    details = author.on_window("details")
-    details.page.set_content("<title>详情</title>")
-    details.expect_title("详情")
+[运行完整 Demo](../tests/offline/test_two_users_four_windows.py) 时，`drivers` 已创建 `default/main`。复用这个会话作为 A，用 `drivers.new("B")` 创建 B。每人再调用一次 `new_tab("detail", activate=False)`，总共四个窗口。
 
-    # 即使 details 处于前台，这两个对象仍各自操作原窗口。
-    author.expect_value(author.page.get_by_label("意见"), "申请复核")
-    reviewer.expect_value(reviewer.page.get_by_label("意见"), "审核通过")
-    details.close_window()
+```bash
+python -m pytest tests/offline/test_two_users_four_windows.py -q
 ```
 
-复用用户对象时，可以写 `BaiduHome(drivers["reviewer"])`，也可以从已有页面对象调用 `home.on_driver("reviewer", window="main")` 取得同类型的新实例。同一个用例里的不同用户默认隔离，其他用例和其他 worker 的对象不能通过别名访问。
+下面节选第二个用例。`four_windows` 夹具准备本地页面，用例给 B 的详情窗口放入审批控件。作者和审批人使用不同类型的页面对象。
+
+```python
+author = NotePage(a.window("main"))
+author.write("申请审批")
+reviewer = author.get_page(ReviewPage, driver="B", window="detail")
+reviewer.approve()
+author.expect_note("申请审批")
+```
+
+如果代码已经在 A 的页面方法中，可以直接写 `self.get_page(ReviewPage, driver="B", window="detail")`。当审批顺序只属于一条用例时，像上面一样把顺序留在测试函数中，避免让两个页面类相互依赖。只有多个用例需要共同维护同一段业务步骤时，再考虑提取 Flow。
+
+在 `reports/index.html` 中展开三条用例观察窗口归属。
+
+- `test_write_from_a_to_b` 让 A 选中 `detail`、B 选中 `main`，再分别向 `B/detail` 和 `default/main` 填写。四个输入框使用相同定位规则，最后逐一校验各自的值。
+- `test_different_page_classes` 的绑定动作记在发起方 `default/main`，审批按钮的点击和状态断言记在 `B/detail`，随后原对象仍检查 A 的备注。
+- `test_reject_foreign_locators_and_stale_window` 预期框架拒绝跨窗口混用定位器及操作已关闭的旧窗口。动作日志会显示拦截时的异常，Pytest 确认异常符合预期后判为通过。
+
+## 复用已授权的登录态
 
 需要显式复制已授权的登录态时，使用 `drivers.new("copy", storage_state=driver.storage_state())`。它复制创建时的状态，此后两个上下文分别维护。真实百度演示强制创建空白上下文。不要把登录态放进提交、日志或测试参数。
 
@@ -58,7 +70,7 @@ def test_author_and_reviewer(drivers, driver):
 | 按标题或完整地址切换 | `driver.switch_match(title="订单")` 或 `driver.switch_match(url=address)`，必须唯一匹配 |
 | 临时切换 | `with driver.use_window("orders") as tab:`，退出时恢复仍然打开的原窗口 |
 | 点击链接并接住新窗口 | `popup = home.open_popup("details_link", "details")` |
-| 关闭单个窗口，保留指定窗口，关闭整个会话 | `popup.close_window()`、`driver.close_others("main")`、`drivers.close("reviewer")` |
+| 关闭单个窗口，保留指定窗口，关闭整个会话 | `popup.close_window()`、`driver.close_others("main")`、`drivers.close("B")` |
 
 如果打开窗口的操作比一次点击更复杂，可以显式指定来源窗口。监听先于触发动作注册，这样不会遗漏立即出现的 popup。
 

@@ -52,6 +52,44 @@ def test_two_users_share_browser_but_not_identity(drivers, driver, page):
     assert author.driver is not other.driver and author.log is other.log
 
 
+def test_get_page_pins_selected_window_and_keeps_shared_log(drivers, page):
+    source = BasePage(page)
+    peer = drivers.new("reviewer")
+    detail = peer.new_tab("detail")
+    target = source.get_page(BasePage, driver="reviewer")
+    peer.switch_to("main")
+
+    assert target.driver is peer and target.page is detail
+    assert target.log is source.log
+    assert target.get_page(BasePage).page is detail
+    assert source.on_driver("reviewer").page is peer.window("main")
+    assert target.on_window("main").page is peer.window("main")
+
+
+def test_get_page_never_falls_back_on_invalid_input(driver):
+    source = BasePage(driver)
+    for alias in ("missing", ""):
+        with pytest.raises(KeyError, match="会话不存在"):
+            source.get_page(BasePage, driver=alias, window="main")
+        with pytest.raises(KeyError, match="窗口不存在"):
+            source.get_page(BasePage, window=alias)
+    with pytest.raises(TypeError, match="BasePage"):
+        source.get_page(str)
+    assert driver.page is source.page
+    assert driver.log.records[-1]["error"] == "TypeError"
+
+
+def test_get_page_on_unmanaged_page(browser):
+    context = browser.new_context()
+    try:
+        source = BasePage(context.new_page())
+        assert source.get_page(BasePage).page is source.page
+        with pytest.raises(RuntimeError, match="未注册会话"):
+            source.get_page(BasePage, window="main")
+    finally:
+        context.close()
+
+
 def test_window_binding_and_same_account_storage(driver):
     mount(driver)
     main = BasePage(driver)
@@ -100,6 +138,8 @@ def test_popup_from_background_page_and_reused_alias(driver):
     replacement = driver.new_tab("invoice")
     with pytest.raises(RuntimeError, match="已关闭"):
         child.title()
+    with pytest.raises(RuntimeError, match="已关闭"):
+        child.get_page(BasePage, window="invoice")
     with pytest.raises(ValueError):
         child.close_window()
     assert not replacement.is_closed()
@@ -134,6 +174,7 @@ def test_nested_frames_return_to_root(page):
     nested.root.locator("body").evaluate("el => el.innerHTML='<input>'")
     nested.fill(nested.root.locator("input"), "nested")
     inner.expect_value(field, "inner")
+    assert nested.get_page(BasePage).root is page.main_frame
     nested.main_frame().expect_value(page.locator("input"), "outer")
     assert any(r["owner"].endswith("/iframe") for r in root.log.records)
 

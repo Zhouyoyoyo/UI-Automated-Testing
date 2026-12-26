@@ -88,3 +88,102 @@ def test_rerun_clears_only_attempt_properties():
     )
     pytest_runtest_setup(item)
     assert item.user_properties == [("id", "A")]
+
+
+def action(seq, **changes):
+    return {
+        "seq": seq,
+        "time": "10:42:02.265",
+        "driver": "buyer",
+        "window": "main",
+        "owner": "Checkout",
+        "action": "点击",
+        "target": "pay",
+        "status": "passed",
+        "duration_ms": 31.1,
+        "error": "",
+        **changes,
+    }
+
+
+def test_actions_and_screenshots_are_scoped_per_attempt(tmp_path):
+    results = Results(tmp_path)
+    rows = [action(2, status="failed", error="TimeoutError"), action(1)]
+    images = [
+        {"driver": "buyer", "window": "main", "path": "screenshots/main.png"},
+        {"driver": "seller", "window": "商品", "path": "screenshots/a b.png"},
+    ]
+    for event in [
+        report("setup", actions=[action(1)]),
+        report(
+            "call",
+            "rerun",
+            actions=rows,
+            action_log=r"logs\one.jsonl",
+            screenshots=images,
+            screenshot="screenshots/fallback.png",
+        ),
+        report("teardown", actions=rows, screenshots=images),
+        report("call", rerun=1, actions=[action(1, driver="seller")], action_log="logs/two.jsonl"),
+    ]:
+        results.pytest_runtest_logreport(event)
+    results.pytest_sessionfinish()
+    data = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    first, second = data["cases"][0]["attempts"]
+    assert first["actions"] == [rows[1], rows[0]]
+    assert first["screenshots"] == images
+    assert second["actions"] == [action(1, driver="seller")]
+    assert "screenshots" not in second
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert 'href="logs/one.jsonl"' in html and 'href="logs/two.jsonl"' in html
+    assert 'href="screenshots/a%20b.png"' in html and "seller / 商品" in html
+    assert 'href="screenshots/main.png"' in html and "fallback.png" not in html
+    assert 'class="actions" open' in html and "TimeoutError" in html
+    assert html.count("<tbody>") == 2
+
+
+def test_nested_evidence_whitelist_and_escape(tmp_path):
+    results = Results(tmp_path)
+    results.pytest_runtest_logreport(
+        report(
+            "call",
+            "failed",
+            action_log="logs/../private.jsonl",
+            screenshots=[
+                {"path": "https://example.invalid/private.png"},
+                {"path": "screenshots/s.png", "window": "<svg>", "cookie": "private"},
+                None,
+            ],
+            actions=[
+                action(
+                    1, target="<script>", status="failed", error="Error: private", payload="private"
+                ),
+                action(2, status="private"),
+                action(3, duration_ms="private"),
+                action(4, driver={"private": "private"}),
+                None,
+            ],
+        )
+    )
+    results.pytest_sessionfinish()
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
+    raw = (tmp_path / "summary.json").read_text(encoding="utf-8")
+    assert "private" not in raw + html
+    assert "<script>" not in html and "<svg>" not in html
+    assert "&lt;script&gt;" in html and "&lt;svg&gt;" in html
+    assert "下载 JSONL" not in html
+    assert json.loads(raw) == results.summary()
+
+
+def test_rerun_resets_action_log():
+    item = SimpleNamespace(
+        execution_count=2,
+        user_properties=[
+            ("screenshots", []),
+            ("actions", [action(1)]),
+            ("action_log", "logs/a.jsonl"),
+            ("id", "A"),
+        ],
+    )
+    pytest_runtest_setup(item)
+    assert item.user_properties == [("id", "A")]

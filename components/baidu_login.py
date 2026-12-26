@@ -22,6 +22,11 @@ class BaiduLoginPanel(BasePage):
 
     @classmethod
     def open_password_mode(cls, page: Page, timeout_ms: int = 10000) -> "BaiduLoginPanel":
+        with cls(page).action("识别登录页面并切换用户名模式"):
+            return cls._wait_for_form(page, timeout_ms)
+
+    @classmethod
+    def _wait_for_form(cls, page: Page, timeout_ms: int) -> "BaiduLoginPanel":
         deadline = monotonic() + timeout_ms / 1000
         while monotonic() < deadline:
             for panel in cls.panels(page):
@@ -32,9 +37,9 @@ class BaiduLoginPanel(BasePage):
                     return panel
                 switch = panel.visible("switch")
                 if switch.is_visible():
-                    switch.click()
-                    panel.visible("username").wait_for()
-                    panel.visible("password").wait_for()
+                    panel.click(switch)
+                    panel.wait_for(panel.visible("username"))
+                    panel.wait_for(panel.visible("password"))
                     return panel
                 panel.check_challenge()
             # 每次等待主文档出现入口的同时，定期重新发现后加载的子框架。
@@ -58,13 +63,17 @@ class BaiduLoginPanel(BasePage):
         if not is_baidu_page(self.root.url):
             raise RuntimeError("表单已离开百度站点，停止输入")
         try:
-            self.visible("username").fill(credentials.username)
-            self.visible("password").fill(credentials.password)
+            self.fill(self.visible("username"), credentials.username)
+            self.fill(self.visible("password"), credentials.password)
         except Error:
             # Playwright 的 fill 调用日志可能包含实参，避免将其传给报告。
             raise RuntimeError("无法填写账号或密码，请检查表单的可编辑状态") from None
 
     def accept_agreement(self) -> Agreement:
+        with self.action("核对协议选项", "agreement"):
+            return self._accept_agreement()
+
+    def _accept_agreement(self) -> Agreement:
         checkbox, label = self.visible("agreement"), self.visible("agreement_label")
         # 独立登录页可能只有“记住登录”。禁止使用第一个 checkbox 兜底。
         if not checkbox.is_visible():
@@ -76,14 +85,14 @@ class BaiduLoginPanel(BasePage):
             if state is None:
                 raise RuntimeError("协议控件无法识别，已停止提交")
             if not state:
-                label.click()
+                self.click(label)
             if not label.evaluate("label => label.control?.checked"):
                 raise RuntimeError("点击协议标签后未能确认勾选，已停止提交")
             return "checked"
         if not checkbox.is_checked():
             if not checkbox.is_enabled():
                 raise RuntimeError("协议未勾选且控件不可用，已停止提交")
-            checkbox.check()
+            self.check(checkbox)
         if not checkbox.is_checked():
             raise RuntimeError("未能确认协议已勾选，已停止提交")
         return "checked"
@@ -92,7 +101,7 @@ class BaiduLoginPanel(BasePage):
         self.check_challenge(credentials)
         if not is_baidu_page(self.root.url):
             raise RuntimeError("表单已离开百度站点，停止提交")
-        self.visible("submit").click()
+        self.click(self.visible("submit"))
 
     def error_message(self) -> str:
         # 通用错误节点常驻 DOM 且初始为空，空节点不能代表登录被拒绝。

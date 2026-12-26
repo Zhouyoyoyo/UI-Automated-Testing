@@ -6,7 +6,7 @@ class BaiduHome(BasePage):
     locators = "baidu_home"
 
     def open(self, url: str):
-        response = self.page.goto(url, wait_until="domcontentloaded")
+        response = self.goto(url, wait_until="domcontentloaded")
         if response is None or not response.ok:
             code = response.status if response else "无响应"
             raise RuntimeError(f"首页加载失败，HTTP {code}")
@@ -15,9 +15,9 @@ class BaiduHome(BasePage):
 
     def open_login(self):
         entry = self.visible("login_entry")
-        if not entry.is_visible():
+        if not self.is_visible(entry):
             entry = self.find("login_link").or_(self.find("login_button")).first
-        entry.click()
+        self.click(entry)
 
     def signed_in(self) -> bool:
         return (

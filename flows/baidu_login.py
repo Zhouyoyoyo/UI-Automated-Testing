@@ -5,14 +5,15 @@ from playwright.sync_api import Error, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from components.baidu_login import BaiduLoginPanel, VerificationRequired
+from core.driver import Driver
 from core.login import Agreement, Credentials, LoginCase, LoginResult
 from pages.baidu_home import BaiduHome
 
 
 class BaiduLoginFlow:
-    def __init__(self, page: Page):
-        self.page = page
+    def __init__(self, page: Page | Driver):
         self.home = BaiduHome(page)
+        self.page = self.home.page
 
     def run(self, case: LoginCase | None = None, *, timeout_ms: int | None = None) -> LoginResult:
         case = case or LoginCase.load()
@@ -38,7 +39,7 @@ class BaiduLoginFlow:
             with allure.step(stage):
                 panel.submit(credentials)
             stage = "检查登录状态与页面提示"
-            with allure.step(stage):
+            with allure.step(stage), self.home.action("读取登录状态与提示"):
                 return self._outcome(credentials, agreement, timeout_ms or case.result_timeout_ms)
         except VerificationRequired as exc:
             return LoginResult("challenge", str(exc), agreement)

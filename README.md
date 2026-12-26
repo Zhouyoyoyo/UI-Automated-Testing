@@ -2,6 +2,8 @@
 
 用 **Python + Playwright + Pytest** 实现的 UI 自动化测试框架。示例从百度首页右上角的“登录”进入，切换到用户名登录，生成随机测试邮箱和密码，检查协议，提交一次并读取页面结果。
 
+[多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [多用户测试示例](tests/offline/test_driver_manager.py)
+
 ## Windows 快速演示
 
 安装 Python 3.11 或更高版本，建议使用 3.12。下载或克隆项目后，在项目根目录双击 **`run_demo.cmd`** 即可运行真实演示。首次执行会创建项目独立的 `.venv` 并安装依赖。优先使用本机 Edge，未检测到 Edge 时安装 Playwright Chromium。执行结束自动打开中文 HTML 报告。
@@ -38,9 +40,10 @@ cd UI-Automated-Testing
 
 | 文件 | 用途 |
 | --- | --- |
-| `reports/index.html` | 双击打开。失败和重试通过的用例默认展开，可查看各次耗时、阶段结果、提示和截图 |
+| `reports/index.html` | 双击打开。失败和重试通过的用例默认展开，可查看各次耗时、阶段结果、提示、逐步动作日志和各窗口截图 |
 | `reports/summary.json` | 按 Pytest nodeid 汇总本次运行，一条用例只计一次，`attempts` 保留每次执行记录 |
 | `reports/allure-results/` | Allure 原始结果，含业务步骤和失败附件。如本机已有 Allure CLI，可执行 `allure serve reports/allure-results` |
+| `reports/logs/` | 每次执行独立生成 JSONL，记录 worker、尝试次数、会话、窗口、页面对象、操作及耗时 |
 | `reports/screenshots/` | 失败时遮盖输入框后截图，文件名独立，便于排查并发与重跑问题 |
 | `reports/traces/` | 离线运行指定 `--ui-trace` 时保留失败轨迹，使用 `python -m playwright show-trace <文件路径>` 查看 |
 
@@ -78,7 +81,9 @@ python -m pytest
 | 页面与组件 | [BaiduHome](pages/baidu_home.py)、[BaiduLoginPanel](components/baidu_login.py) | 处理页面操作、登录模式、协议状态和错误提示 |
 | 基类与定位器 | [BasePage](core/base_page.py)、[locators](locators/) | 从 YAML 构造 Locator，复用 Playwright 自动等待，不缓存旧 DOM 元素 |
 | 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 每个用例维护独立数据文件，运行时生成账号密码，脱敏后报告 |
-| 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建上下文，结束后关闭 |
+| 通用操作 | [元素与断言](core/element_actions.py)、[弹窗和事件](core/events.py)、[动作日志](core/action_log.py) | 输入、选择、拖放、文件、原生弹窗和网页弹窗等动作统一记录 |
+| 多用户与窗口 | [DriverManager 和 Driver](core/driver.py) | 一个会话对应一个 Context，支持跨窗口操作、用户隔离和显式登录态复用 |
+| 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建会话管理器，结束后关闭 |
 | 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试后通过的用例 |
 | 回归验证 | [tests/offline](tests/offline/)、[tests/unit](tests/unit/) | 使用本地拦截页面覆盖交互分支，并独立测试数据与报告逻辑 |
 

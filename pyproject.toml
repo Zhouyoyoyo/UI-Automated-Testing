@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --alluredir=reports/allure-results"
+addopts = "-ra --tb=short --strict-markers --alluredir=reports/allure-results"
 markers = [
     "live: 在独立空白上下文中运行一次百度登录演示",
 ]

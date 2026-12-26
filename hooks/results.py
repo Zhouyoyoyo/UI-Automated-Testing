@@ -1,16 +1,19 @@
 """按 nodeid 汇总，保留每次执行的阶段结果和已脱敏的业务信息。"""
 
 import json
+import re
 from collections import Counter
 from datetime import datetime
 from html import escape
+from math import isfinite
 from pathlib import Path, PurePosixPath
 from string import Template
 from urllib.parse import quote
 
 import pytest
 
-FIELDS = {"login_status", "login_message", "screenshot"}
+FIELDS = {"login_status", "login_message", "screenshot", "screenshots", "actions", "action_log"}
+ACTION_TEXT = ("time", "driver", "window", "owner", "action", "target")
 LABELS = {"passed": "通过", "flaky": "重试通过", "failed": "失败", "skipped": "跳过"}
 
 
@@ -27,13 +30,66 @@ def pytest_runtest_setup(item):
         item.user_properties[:] = [p for p in item.user_properties if p[0] not in FIELDS]
 
 
-def _screenshot_path(value: str) -> str | None:
+def _artifact_path(value: str, *, log: bool = False) -> str | None:
+    if not isinstance(value, str) or not value.isprintable():
+        return None
     path = PurePosixPath(value.replace("\\", "/"))
     if path.is_absolute() or ".." in path.parts or ":" in value:
         return None
+    if log:
+        return (
+            path.as_posix()
+            if path.parent == PurePosixPath("logs") and path.suffix == ".jsonl"
+            else None
+        )
     if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
         return path.as_posix()
     return None
+
+
+def _safe_action(row: dict) -> dict | None:
+    seq, elapsed = row.get("seq"), row.get("duration_ms")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+        return None
+    if not isinstance(elapsed, (int, float)) or not isfinite(elapsed) or elapsed < 0:
+        return None
+    status = row.get("status")
+    if status not in ("passed", "failed"):
+        return None
+    action = {k: row[k] if isinstance(row.get(k), str) else "" for k in ACTION_TEXT}
+    # 日志只保留异常类型，避免 Playwright 的调用记录暴露输入值。
+    error = row.get("error")
+    kind = (
+        error
+        if isinstance(error, str)
+        and re.fullmatch(r"[A-Za-z_]\w*(?:Error|Exception)|Error|Exception", error)
+        else ""
+    )
+    return dict(action, seq=seq, status=status, duration_ms=elapsed, error=kind)
+
+
+def _collect(attempt: dict, name: str, value):
+    if name in ("login_status", "login_message") and isinstance(value, str) and value:
+        attempt[name] = value
+    elif name in ("screenshot", "action_log"):
+        if path := _artifact_path(value, log=name == "action_log"):
+            attempt[name] = path
+    elif name == "actions" and isinstance(value, list):
+        # 每个阶段可能再次携带此前的日志快照。按动作序号合并后只保留一份。
+        actions = {row["seq"]: row for row in attempt.get("actions", [])}
+        for row in value:
+            if isinstance(row, dict) and (action := _safe_action(row)):
+                actions[action["seq"]] = action
+        if actions:
+            attempt[name] = [actions[i] for i in sorted(actions)]
+    elif name == "screenshots" and isinstance(value, list):
+        for row in value:
+            if not isinstance(row, dict) or not (path := _artifact_path(row.get("path"))):
+                continue
+            image = {k: row[k] if isinstance(row.get(k), str) else "" for k in ("driver", "window")}
+            image["path"] = path
+            if image not in attempt.setdefault(name, []):
+                attempt[name].append(image)
 
 
 class Results:
@@ -49,10 +105,8 @@ class Results:
         attempt["phases"][report.when] = report.outcome
         attempt["duration_s"] += report.duration
         for name, value in report.user_properties:
-            if name in FIELDS and isinstance(value, str):
-                safe = _screenshot_path(value) if name == "screenshot" else value
-                if safe:
-                    attempt[name] = safe
+            if name in FIELDS:
+                _collect(attempt, name, value)
 
     def summary(self) -> dict:
         cases = []
@@ -89,6 +143,34 @@ class Results:
         (self.directory / "index.html").write_text(render_html(data), encoding="utf-8")
 
 
+def _actions_html(attempt: dict) -> str:
+    actions = attempt.get("actions", [])
+    if not actions:
+        return ""
+    rows = []
+    failed = 0
+    for action in actions:
+        status = action["status"]
+        failed += status == "failed"
+        error = f"<em>{escape(action['error'])}</em>" if action["error"] else ""
+        rows.append(
+            f'<tr class="{status}"><td>{action["seq"]}</td><td>{escape(action["time"])}</td>'
+            f"<td>{escape(action['driver'])}</td><td>{escape(action['window'])}</td>"
+            f"<td>{escape(action['owner'])}</td><td>{escape(action['action'])}</td>"
+            f"<td>{escape(action['target']) or '—'}</td><td>{action['duration_ms']:.1f}</td>"
+            f"<td>{LABELS[status]}{error}</td></tr>"
+        )
+    opened = " open" if attempt["status"] == "failed" else ""
+    failures = f" · {failed} 次失败" if failed else ""
+    return (
+        f'<details class="actions"{opened}><summary>动作日志 · {len(actions)} 次{failures}</summary>'
+        '<div class="scroll" tabindex="0" role="region" aria-label="动作日志">'
+        "<table><thead><tr><th>序号</th><th>时间</th><th>会话</th><th>窗口</th>"
+        "<th>页面对象</th><th>操作</th><th>目标</th><th>耗时 (ms)</th><th>状态</th>"
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div></details>"
+    )
+
+
 def _attempt_html(attempt: dict) -> str:
     names = {"setup": "准备", "call": "执行", "teardown": "清理"}
     phases = " · ".join(
@@ -96,13 +178,20 @@ def _attempt_html(attempt: dict) -> str:
         for k, v in attempt["phases"].items()
     )
     info = attempt.get("login_message") or attempt.get("login_status", "")
-    link = ""
-    if image := attempt.get("screenshot"):
-        link = f'<a href="{quote(image)}">查看失败截图 ↗</a>'
+    links = []
+    if log := attempt.get("action_log"):
+        links.append(f'<a href="{quote(log)}" download>下载 JSONL 日志</a>')
+    if images := attempt.get("screenshots"):
+        for shot in images:
+            label = " / ".join(filter(None, (shot["driver"], shot["window"])))
+            links.append(f'<a href="{quote(shot["path"])}">截图 · {escape(label)} ↗</a>')
+    elif image := attempt.get("screenshot"):
+        links.append(f'<a href="{quote(image)}">查看失败截图 ↗</a>')
     return (
         f"<li>第 {attempt['number']} 次 · {LABELS[attempt['status']]}"
         f" · {attempt['duration_s']:.3f} s <small>{escape(phases)}</small>"
-        f"<div>{escape(info)}</div>{link}</li>"
+        f'<div class="message">{escape(info)}</div><div class="links">{"".join(links)}</div>'
+        f"{_actions_html(attempt)}</li>"
     )
 
 

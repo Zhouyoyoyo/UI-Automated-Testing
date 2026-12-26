@@ -1,0 +1,113 @@
+"""全部场景使用本地 DOM，覆盖页面对象的元素操作和失败脱敏。"""
+
+import re
+
+import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from components.baidu_login import BaiduLoginPanel
+from core.base_page import BasePage
+
+
+def test_edit_with_yaml_and_locator(page):
+    page.set_content('<input name="userName" onblur="this.dataset.done=1">')
+    ui = BaiduLoginPanel(page)
+    field = page.locator("input")
+    ui.focus("username")
+    assert field.evaluate("el => document.activeElement === el")
+    ui.fill("username", "demo")
+    ui.expect_value(field, "demo")
+    ui.clear(field)
+    ui.type_text("username", "abc")
+    ui.press(field, "Backspace")
+    assert ui.value("username") == "ab"
+    ui.blur(field)
+    assert ui.attribute(field, "data-done") == "1"
+
+
+def test_check_select_upload_and_disabled_state(page):
+    page.set_content("""
+      <input type="checkbox"><button disabled>确定</button>
+      <select multiple><option value="a">甲</option><option value="b">乙</option></select>
+      <input type="file" multiple onchange="this.dataset.count=this.files.length">
+    """)
+    ui = BasePage(page)
+    checkbox, select = page.get_by_role("checkbox"), page.locator("select")
+    ui.check(checkbox)
+    ui.check(checkbox)
+    ui.expect_checked(checkbox)
+    ui.uncheck(checkbox)
+    ui.expect_checked(checkbox, False)
+    ui.set_checked(checkbox, True)
+    assert ui.is_checked(checkbox)
+    assert not ui.is_enabled(page.get_by_role("button", name="确定"))
+    ui.expect_enabled(page.get_by_role("button", name="确定"), False)
+    assert ui.select_option(select, label="乙") == ["b"]
+    assert ui.select_option(select, index=0) == ["a"]
+    assert ui.select_option(select, ["a", "b"]) == ["a", "b"]
+    upload = page.locator("[type=file]")
+    ui.upload(upload, {"name": "sample.txt", "mimeType": "text/plain", "buffer": b"test"})
+    assert ui.attribute(upload, "data-count") == "1"
+    ui.upload(upload, [])
+    assert ui.attribute(upload, "data-count") == "0"
+
+
+def test_pointer_gestures(page):
+    page.set_content("""
+      <button onmouseenter="this.dataset.hover=1" ondblclick="this.dataset.double=1"
+              oncontextmenu="this.dataset.right=1;return false">操作</button>
+      <div draggable="true" ondragstart="event.dataTransfer.setData('text/plain','ok')">拖动</div>
+      <div id="drop" ondragover="event.preventDefault()"
+           ondrop="event.preventDefault();this.innerText='完成'">目标</div>
+      <p style="margin-top:200vh">底部</p>
+    """)
+    ui = BasePage(page)
+    button = page.get_by_role("button")
+    ui.hover(button)
+    ui.double_click(button)
+    ui.right_click(button)
+    for name in ("hover", "double", "right"):
+        assert ui.attribute(button, f"data-{name}") == "1"
+    ui.drag_to(page.get_by_text("拖动"), page.locator("#drop"))
+    ui.expect_text(page.locator("#drop"), "完成")
+    ui.scroll_into_view(page.locator("p"))
+    assert page.evaluate("window.scrollY > 0")
+
+
+def test_wait_for_async_render_and_assertions(page):
+    page.set_content("""
+      <button onclick="setTimeout(() => {
+          document.querySelector('ul').innerHTML='<li>甲</li><li>乙</li>';
+          this.remove();
+      }, 30)">开始</button><ul></ul>
+    """)
+    ui = BasePage(page)
+    button, rows = page.get_by_role("button"), page.locator("li")
+    ui.expect_visible(button)
+    assert not ui.is_visible(rows.first)
+    ui.click(button)
+    ui.wait_for(rows.first)
+    ui.wait_for(button, "detached")
+    ui.expect_hidden(button)
+    ui.expect_count(rows, 2)
+    ui.expect_text(rows, ["甲", re.compile("乙")])
+    assert ui.count(rows) == 2
+    assert ui.all_texts(rows) == ["甲", "乙"]
+    assert ui.text(rows.last) == "乙"
+
+
+def test_sensitive_failures_hide_input_and_assertion_values(page, caplog):
+    page.set_content('<input type="password">')
+    ui = BasePage(page)
+    field = page.locator("input")
+    secret = "private-value-placeholder"
+    ui.fill(field, secret)
+    with pytest.raises(AssertionError) as mismatch:
+        ui.expect_value(field, "expected-private-value", timeout=100)
+    for operation in (ui.fill, ui.type_text):
+        with pytest.raises(PlaywrightTimeout) as timeout:
+            operation(page.locator("#missing"), secret, timeout=100)
+        assert secret not in str(timeout.value)
+    for value in (secret, "expected-private-value"):
+        assert value not in str(mismatch.value)
+        assert value not in caplog.text

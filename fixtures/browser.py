@@ -1,4 +1,4 @@
-"""每个 worker 一份浏览器，每个用例（含重试）一份全新上下文。"""
+"""每个 worker 一份浏览器，每条用例和每次重试均得到独立管理器。"""
 
 import logging
 import os
@@ -8,7 +8,10 @@ import allure
 import pytest
 from playwright.sync_api import Browser, Error, Page, sync_playwright
 
+from core.action_log import ActionLog
 from core.config import ROOT
+from core.driver import Driver, DriverManager
+from core.evidence import masked_screenshot
 
 REPORTS = ROOT / "reports"
 
@@ -33,60 +36,83 @@ def browser(pytestconfig):
 
 @pytest.fixture
 def storage_state():
-    """其他业务可在自己的 conftest 覆盖，提供已授权的本地登录态。"""
+    """可在其他业务目录的 conftest 覆盖，提供已授权的本地登录态。"""
     return None
 
 
 @pytest.fixture
-def page(browser: Browser, request, storage_state):
+def drivers(browser: Browser, request, storage_state):
+    node = request.node
     options = request.config.option
-    context = browser.new_context(
-        locale="zh-CN",
-        viewport={"width": 1440, "height": 920},
-        storage_state=None if options.live else storage_state,
-        service_workers="block" if not options.live else "allow",
+    log = ActionLog(
+        node.nodeid,
+        os.environ.get("PYTEST_XDIST_WORKER", "local"),
+        getattr(node, "execution_count", 1),
     )
-    context.set_default_timeout(10000)
-    context.set_default_navigation_timeout(20000)
     try:
-        if options.ui_trace:
-            context.tracing.start(screenshots=True, snapshots=True)
-        yield context.new_page()
+        with DriverManager(browser, log=log, trace=options.ui_trace, live=options.live) as manager:
+            manager.new("default", storage_state=storage_state)
+            yield manager
     finally:
-        context.close()
+        # 所有上下文都清理完再附加日志，确保 teardown 和重跑中的动作也能追溯。
+        node.user_properties.append(("actions", log.records))
+        path = REPORTS / "logs" / f"{uuid4().hex}.jsonl"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(log.jsonl(), encoding="utf-8")
+            node.user_properties.append(("action_log", path.relative_to(REPORTS).as_posix()))
+            allure.attach.file(str(path), "动作日志", allure.attachment_type.TEXT)
+        except OSError as exc:
+            logging.warning("写入动作日志失败（%s）", type(exc).__name__)
 
 
-def masked_screenshot(page: Page) -> bytes:
-    masks = [
-        frame.locator("input:not([type=submit]):not([type=button]):not([type=checkbox]), textarea")
-        for frame in page.frames
-    ]
-    return page.screenshot(mask=masks, timeout=5000)
+@pytest.fixture
+def driver(drivers: DriverManager) -> Driver:
+    return drivers.default
+
+
+@pytest.fixture
+def page(driver: Driver) -> Page:
+    """兼容原有用例，返回默认用户的主窗口。"""
+    return driver.window("main")
+
+
+def _capture(driver: Driver) -> list[dict]:
+    shots = []
+    for name, current in driver.windows.items():
+        try:
+            with driver.log.action(driver.name, name, "Evidence", "保存失败截图"):
+                image = masked_screenshot(current)
+                path = REPORTS / "screenshots" / f"{uuid4().hex}.png"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(image)
+                shots.append(
+                    dict(driver=driver.name, window=name, path=path.relative_to(REPORTS).as_posix())
+                )
+                allure.attach(image, f"失败现场 · {driver.name}/{name}", allure.attachment_type.PNG)
+        except (Error, OSError) as exc:
+            logging.warning("无法保存截图（%s），保留原始测试结果", type(exc).__name__)
+    return shots
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
-    # 在 teardown 关闭页面之前留下证据，重试和并行任务的文件互不覆盖。
-    current = item.funcargs.get("page")
-    if report.when != "call" or not current or current.is_closed():
+    manager = item.funcargs.get("drivers")
+    if not manager or not (report.when == "call" or report.when == "setup" and report.failed):
         return report
-    if report.failed:
-        try:
-            image = masked_screenshot(current)
-            path = REPORTS / "screenshots" / f"{uuid4().hex}.png"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(image)
-            report.user_properties.append(("screenshot", path.relative_to(REPORTS).as_posix()))
-            allure.attach(image, "失败现场（已遮盖输入框）", allure.attachment_type.PNG)
-        except (Error, OSError) as exc:
-            logging.warning("无法保存截图（%s），保留原始测试结果", type(exc).__name__)
-    if item.config.option.ui_trace:
-        try:
-            path = REPORTS / "traces" / f"{uuid4().hex}.zip" if report.failed else None
-            current.context.tracing.stop(path=path)
-            if path:
-                logging.info("Trace 保存至 %s", path)
-        except (Error, OSError) as exc:
-            logging.warning("无法保存 Trace（%s）", type(exc).__name__)
+    shots = []
+    for session in manager:
+        if report.failed:
+            shots.extend(_capture(session))
+        if manager.trace:
+            try:
+                path = REPORTS / "traces" / f"{uuid4().hex}.zip" if report.failed else None
+                session.context.tracing.stop(path=path)
+                if path:
+                    logging.info("会话 %s 的 Trace 保存至 %s", session.name, path)
+            except (Error, OSError) as exc:
+                logging.warning("无法保存 Trace（%s）", type(exc).__name__)
+    if shots:
+        report.user_properties.extend([("screenshot", shots[0]["path"]), ("screenshots", shots)])
     return report

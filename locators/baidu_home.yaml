@@ -1,0 +1,5 @@
+login_entry: '#u1 a.s-top-login-btn, #s-top-loginbtn, a.s-top-login-btn'
+login_link: {role: link, name: 登录}
+login_button: {role: button, name: 登录}
+# 正向登录标志，避免仅凭弹窗消失或跳转就判断成功。
+user_menu: '#s-top-username, #s_username_top, #u1 .user-name, #u .user-name'

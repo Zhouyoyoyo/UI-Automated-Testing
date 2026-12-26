@@ -1,0 +1,24 @@
+# TANGRAM 的编号会变化，使用字段名和 ID 后缀，兼容弹窗与独立登录页。
+switch: >-
+  [id$="__footerULoginBtn"], .tang-pass-footerBarULogin,
+  :text-is("用户名登录"), :text-is("密码登录"), :text-is("账号登录"), :text-is("帐号登录")
+username: 'input[name="userName"], input[id$="__userName"], input[placeholder="手机号/用户名/邮箱"]'
+password: 'input[name="password"], input[id$="__password"], input[type="password"]'
+agreement: >-
+  input[type="checkbox"]:is([id$="__isAgree"],[name="isAgree"],[id$="__agree"]),
+  label:has-text("同意") input[type="checkbox"]:not([name="memberPass"]),
+  [role="checkbox"]:has-text("同意")
+agreement_label: >-
+  label[for$="__isAgree"], label[for$="__agree"],
+  label:has-text("同意"):has(input[type="checkbox"]:not([name="memberPass"]))
+submit: >-
+  input[id$="__submit"], .pass-button-submit, form[id$="__form"] button[type="submit"],
+  form:has(input[type="password"]) :is(input[type="submit"],button):text-is("登录")
+error: >-
+  .pass-generalError, [id$="__error"], [id$="__userNameError"], [id$="__passwordError"],
+  [id$="__userNameTipText"], [id$="__passwordTipText"],
+  [id$="__verifyCodeError"], [id$="__certErrorWrapper"], .pass-item-error, form [role="alert"], .login-error
+challenge: >-
+  [id$="__verifyCodeImgWrapper"], input[name="verifyCode"], img[id$="__verifyCodeImg"],
+  iframe[src*="captcha"], iframe[src*="vcode"], .vcode-spin-wrap,
+  :text-is("请完成安全验证"), :text-is("请完成验证"), :text-is("请拖动滑块完成验证")

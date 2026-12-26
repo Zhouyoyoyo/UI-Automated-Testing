@@ -20,6 +20,20 @@ cd UI-Automated-Testing
 
 如果演讲现场网络不稳定，可以运行 `.\run_demo.cmd offline`。安装依赖后，离线套件用真实浏览器操作本地模拟页面，验证每种业务结果是否识别正确，不向百度发送请求。
 
+## 只写一个用例文件
+
+在 `tests/offline/test_save.py` 写入以下内容。`ui` 是已绑定默认主窗口的 `BasePage`，由 Pytest 注入，操作带日志、窗口归属检查和失败截图。
+
+```python
+def test_save(ui):
+    ui.page.set_content("""<button onclick="this.textContent='已保存'">保存</button>""")
+    button = ui.page.get_by_role("button")
+    ui.click(button)
+    ui.expect_text(button, "已保存")
+```
+
+在已激活的虚拟环境运行 `python -m pytest tests/offline/test_save.py -q`。这里用本地 HTML 准备页面。测试自己的应用时，可改用 `ui.goto(url)`。如果需要按名称反复引用同一控件，见[页面与定位规则](docs/driver-and-pages.md#页面与定位规则)。
+
 ## 单独运行双用户四窗口 Demo
 
 在已安装依赖的项目根目录运行以下命令。页面在本地生成，无需登录账号。
@@ -32,10 +46,10 @@ cd UI-Automated-Testing
 
 ```python
 author = NotePage(a.window("main"))
-author.write("申请审批")
+author.fill("note", "申请审批")
 reviewer = author.get_page(ReviewPage, driver="B", window="detail")
 reviewer.approve()
-author.expect_note("申请审批")
+author.expect_value("note", "申请审批")
 ```
 
 `get_page()` 在已有窗口上创建指定类型的页面对象，双方选中的窗口保持不变。打开 `reports/index.html`，可看到审批操作记在 `B/detail`，随后检查备注的操作记在 `default/main`。第三条用例故意混用定位器、访问旧窗口，断言框架会拦截这些操作。详见[参数与窗口选择规则](docs/driver-and-pages.md#用-get_page-绑定已有窗口)。
@@ -97,25 +111,29 @@ python -m pytest
 | 层级 | 代码入口 | 职责 |
 | --- | --- | --- |
 | 测试用例 | [tests/live](tests/live/test_baidu_login.py) | 选用例数据、调用业务流程、记录实际结果、决定通过或失败 |
-| 可复用的业务流程（按需） | [BaiduLoginFlow](flows/baidu_login.py) | 组合首页和登录组件的步骤，等待结果，区分业务拒绝和执行异常 |
-| 页面与组件 | [BaiduHome](pages/baidu_home.py)、[BaiduLoginPanel](components/baidu_login.py) | 处理页面操作、登录模式、协议状态和错误提示 |
-| 基类与定位器 | [BasePage](core/base_page.py)、[locators](locators/) | 从 YAML 构造 Locator，复用 Playwright 自动等待，不缓存旧 DOM 元素 |
-| 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 每个用例维护独立数据文件，运行时生成账号密码，脱敏后报告 |
+| 共享流程（按需） | [BaiduLoginFlow](flows/baidu_login.py) | 编排六个 Allure 步骤，在异常时保留失败阶段，返回业务结果 |
+| 页面与组件 | [BaiduHome](pages/baidu_home.py)、[BaiduLoginPanel](components/baidu_login.py) | 首页统一识别登录入口和用户菜单，组件处理表单、协议与验证提示。提交后只读取状态 |
+| 基类与定位器 | [BasePage](core/base_page.py)、[locators](locators/) | 类内定位表与 YAML 共用解析逻辑，按绑定的窗口或 iframe 定位 |
+| 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 百度示例从 YAML 加载参数，运行时生成账号密码，脱敏后报告 |
 | 通用操作 | [元素与断言](core/element_actions.py)、[弹窗和事件](core/events.py)、[动作日志](core/action_log.py) | 输入、选择、拖放、文件、原生弹窗和网页弹窗等动作统一记录 |
 | 多用户与窗口 | [DriverManager 和 Driver](core/driver.py) | 一个会话对应一个 Context，支持跨窗口操作、用户隔离和显式登录态复用 |
 | 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建会话管理器，结束后关闭 |
 | 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试后通过的用例 |
 | 回归验证 | [tests/offline](tests/offline/)、[tests/unit](tests/unit/) | 使用本地拦截页面覆盖交互分支，并独立测试数据与报告逻辑 |
 
-### 新增用例时，什么时候需要 Flow？
+### 新增用例需要维护哪些文件？
 
-默认在测试函数中组合 Page、执行断言。[四窗口示例](tests/offline/test_two_users_four_windows.py)直接写出谁填写、谁审批、最后检查什么。即使跨用户或跨页面，也可以这样写。
+| 场景 | 建议写法 |
+| --- | --- |
+| 一次性操作或已有 Page 可以覆盖 | 只改测试文件，用 `ui` 或现有 Page，少量数据直接用 `pytest.mark.parametrize` |
+| 同一控件反复使用 | 在 Page 类上用 `locators` 声明一次，直接调用 `fill`、`click`、`expect_value` 等方法 |
+| 操作有业务规则 | 把模式识别、状态核对、异常处理等收进页面或组件方法。单纯转发一次点击通常可以省掉 |
+| 选择器多、页面经常改版 | 把定位表移至 `locators/` 的 YAML，原来的定位键和调用代码可以保持不变 |
+| 数据量大或需要独立维护 | 在 `test_data/` 管理场景数据，与元素定位分开 |
+| 多个用例共同维护同一段流程 | 抽取共享 Flow，测试函数决定业务预期 |
 
-当多个用例都要维护同一段交互、等待和异常处理时，再把共享部分提取到 `flows/`。例如 [百度登录](flows/baidu_login.py)统一识别验证码、拒绝、超时等结果，返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查错误提示和提交次数是否正确，[真实登录用例](tests/live/test_baidu_login.py)则判定登录失败。各自的通过条件留在测试函数中。
+例如 [四窗口示例](tests/offline/test_two_users_four_windows.py) 直接在测试函数里协调两名用户。[百度登录](flows/baidu_login.py) 则由多条用例共享，统一返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查提示和提交次数，[真实登录用例](tests/live/test_baidu_login.py)判定登录失败。
 
-1. 在 `locators/` 中维护新页面的元素，可使用角色与名称、文本、占位符或 CSS。动态编号尽量用稳定属性或 ID 后缀。
-2. 在 `pages/` 或 `components/` 下继承 `BasePage`，编写独立页面步骤。在 `tests/` 里调用页面方法或已有的共享流程，断言预期结果。
-3. 为新用例添加独立 YAML。需要登录态时，可在相应测试目录覆盖 `storage_state` fixture，读取本地 `.auth/` 下已授权的状态文件。百度登录演示始终使用空白上下文。
-4. 把用例准备和清理逻辑放在函数级 fixture 中，确保重跑时能从干净状态开始。并行测试写入型业务时，应隔离各 worker 使用的数据。
+可复用页面放在 `pages/`，局部组件放在 `components/`。准备与清理逻辑放在函数级 fixture，并发写入时隔离各 worker 的数据。需要登录态时，可在相应测试目录覆盖 `storage_state` fixture，读取本地 `.auth/` 下已授权的状态文件。百度演示始终使用空白上下文。
 
 [GitHub Actions](.github/workflows/offline.yml) 在拉取请求或手动触发时运行单元测试和离线浏览器测试，上传本次报告。真实登录演示由本地命令显式启动。

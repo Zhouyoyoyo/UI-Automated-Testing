@@ -2,6 +2,7 @@
 
 import logging
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import allure
@@ -9,11 +10,16 @@ import pytest
 from playwright.sync_api import Browser, Error, Page, sync_playwright
 
 from core.action_log import ActionLog
-from core.config import ROOT
+from core.base_page import BasePage
+from core.config import REPORTS
 from core.driver import Driver, DriverManager
 from core.evidence import masked_screenshot
 
-REPORTS = ROOT / "reports"
+
+def _artifact_path(folder: str, suffix: str) -> Path:
+    directory = REPORTS / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"{uuid4().hex}.{suffix}"
 
 
 @pytest.fixture(scope="session")
@@ -56,9 +62,8 @@ def drivers(browser: Browser, request, storage_state):
     finally:
         # 所有上下文都清理完再附加日志，确保 teardown 和重跑中的动作也能追溯。
         node.user_properties.append(("actions", log.records))
-        path = REPORTS / "logs" / f"{uuid4().hex}.jsonl"
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            path = _artifact_path("logs", "jsonl")
             path.write_text(log.jsonl(), encoding="utf-8")
             node.user_properties.append(("action_log", path.relative_to(REPORTS).as_posix()))
             allure.attach.file(str(path), "动作日志", allure.attachment_type.TEXT)
@@ -77,14 +82,19 @@ def page(driver: Driver) -> Page:
     return driver.window("main")
 
 
+@pytest.fixture
+def ui(page: Page) -> BasePage:
+    """简单用例直接使用带日志、断言和窗口校验的默认页面。"""
+    return BasePage(page)
+
+
 def _capture(driver: Driver) -> list[dict]:
     shots = []
     for name, current in driver.windows.items():
         try:
             with driver.log.action(driver.name, name, "Evidence", "保存失败截图"):
                 image = masked_screenshot(current)
-                path = REPORTS / "screenshots" / f"{uuid4().hex}.png"
-                path.parent.mkdir(parents=True, exist_ok=True)
+                path = _artifact_path("screenshots", "png")
                 path.write_bytes(image)
                 shots.append(
                     dict(driver=driver.name, window=name, path=path.relative_to(REPORTS).as_posix())
@@ -107,7 +117,7 @@ def pytest_runtest_makereport(item, call):
             shots.extend(_capture(session))
         if manager.trace:
             try:
-                path = REPORTS / "traces" / f"{uuid4().hex}.zip" if report.failed else None
+                path = _artifact_path("traces", "zip") if report.failed else None
                 session.context.tracing.stop(path=path)
                 if path:
                     logging.info("会话 %s 的 Trace 保存至 %s", session.name, path)

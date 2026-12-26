@@ -10,8 +10,50 @@ Playwright 将浏览器进程、用户会话和页面分开管理。本项目提
 | `drivers` | 当前用例本次执行 | 创建、获取、关闭不同用户的会话 |
 | `driver` | `drivers["default"]` | 管理当前用户的窗口、登录态和 Cookie |
 | `page` | 默认用户的 `main` 窗口 | 兼容原有用例，一旦取得就保持该窗口引用 |
+| `ui` | 与 `page` 共用同一个窗口和本次用例的动作日志 | 直接调用通用动作、等待、断言和 `get_page()`，不用再写 `BasePage(page)` |
 
 **窗口绑定发生在创建页面对象时。** `BasePage(driver)` 取得此刻选中的窗口。之后调用 `driver.switch_to(...)`，原对象依然操作原窗口。将其他窗口的 Locator 传给当前对象会抛出异常。关闭窗口后应丢弃旧对象，即使别名被复用也不能继续操作。
+
+## 页面与定位规则
+
+偶尔操作一次的元素可以直接传本窗口的 Playwright Locator。多个动作反复引用同一个控件时，给它一个稳定的键。下面的示例可以整体放入 `tests/offline/test_note.py` 执行。
+
+```python
+import pytest
+
+from core.base_page import BasePage
+
+
+class NotePage(BasePage):
+    locators = {"note": {"label": "备注"}}
+
+
+@pytest.mark.parametrize("text", ["申请审批", "补充说明"])
+def test_note(page, text):
+    page.set_content("<label>备注<input></label>")
+    form = NotePage(page)
+    form.fill("note", text)
+    form.expect_value("note", text)
+```
+
+这里把“备注”定位写一次，填写、清空、读取与断言共用 `note`。日志会显示这个键，不记录填写值。审批时需要先点击再等待状态变化，因此[四窗口示例](../tests/offline/test_two_users_four_windows.py)保留 `ReviewPage.approve()` 这个业务方法。
+
+定位规则较多时，把同一个类的 `locators` 改为 `"note"`，在 `locators/note.yaml` 写下等价配置，测试函数无需改动。
+
+```yaml
+note: {label: 备注}
+```
+
+类内字典与 YAML 二选一，使用相同的规则。类内只声明规则，避免把具体窗口的 Locator 放进类属性。
+
+| 定位规则 | 写法示例 |
+| --- | --- |
+| CSS | `"input[name=title]"` |
+| 角色与可选的精确名称 | `{"role": "button", "name": "保存"}`、`{"role": "status"}` |
+| 文本、占位符、关联标签 | `{"text": "完成"}`、`{"placeholder": "标题"}`、`{"label": "备注"}` |
+| 测试标识 | `{"test_id": "save"}` |
+
+`click("save")` 中的字符串表示定位键。临时 CSS 可用 `ui.click(ui.page.locator("#save"))`，在 iframe 中用该对象的 `root.locator(...)`。多个元素匹配时，单元素操作保留 Playwright 的严格检查。只有明确要选第一个可见匹配项时才用 `visible(key)`。
 
 ## 用 get_page 绑定已有窗口
 
@@ -40,10 +82,10 @@ python -m pytest tests/offline/test_two_users_four_windows.py -q
 
 ```python
 author = NotePage(a.window("main"))
-author.write("申请审批")
+author.fill("note", "申请审批")
 reviewer = author.get_page(ReviewPage, driver="B", window="detail")
 reviewer.approve()
-author.expect_note("申请审批")
+author.expect_value("note", "申请审批")
 ```
 
 如果代码已经在 A 的页面方法中，可以直接写 `self.get_page(ReviewPage, driver="B", window="detail")`。当审批顺序只属于一条用例时，像上面一样把顺序留在测试函数中，避免让两个页面类相互依赖。只有多个用例需要共同维护同一段业务步骤时，再考虑提取 Flow。
@@ -83,7 +125,7 @@ invoice.wait_load()
 
 ## 弹窗、iframe 和事件
 
-原生弹窗会阻塞页面。把触发动作传给处理函数，按弹窗类型和预期消息校验。消息不匹配时取消并报错，超时或异常时移除监听。示例中的字符串目标都是业务页面 YAML 的键。
+原生弹窗会阻塞页面。把触发动作传给处理函数，按弹窗类型和预期消息校验。消息不匹配时取消并报错，超时或异常时移除监听。示例中的字符串目标都是业务页面的定位键。
 
 ```python
 ui.handle_dialog("hint", kind="alert", message="保存成功")
@@ -112,7 +154,7 @@ assert response.ok
 
 ## 常用 BasePage 方法
 
-目标参数可传当前页面的 YAML 键或 Playwright Locator。YAML 支持 CSS 字符串以及 `role + name`、`text`、`label`、`placeholder`、`test_id`。以毫秒为单位指定 `timeout`。
+目标参数可传当前页面的定位键或 Playwright Locator。以毫秒为单位指定 `timeout`。
 
 | 用途 | 方法 |
 | --- | --- |
@@ -129,8 +171,8 @@ assert response.ok
 
 打开 `reports/index.html`，选择一次执行，展开“动作日志”。按序号查看会话、窗口、页面对象、动作、定位键、耗时及异常类型。失败时会分别截取仍打开的各个受管窗口。用例在动作成功后也可能因业务断言失败，例如百度明确拒绝登录，此时应查看上方的业务提示。
 
-- 每次执行使用独立的 `reports/logs/*.jsonl`，文件带有用例 ID、worker 名、重试序号，并作为 Allure 附件保存。动作按开始顺序编号，终端在每个动作结束时输出，所以嵌套动作可能先于外层动作打印。
+- 使用 `ui`、`page`、`driver` 或 `drivers` 夹具的用例，每次执行都有独立的 `reports/logs/*.jsonl`，文件带有用例 ID、worker 名、重试序号，并作为 Allure 附件保存。只用 `browser` 自建上下文时需自行管理附件。动作按开始顺序编号，终端在每个动作结束时输出，所以嵌套动作可能先于外层动作打印。
 - 通过框架调用的动作统一记录。直接调用原生 Playwright API 不会自动进入动作日志。自定义复杂步骤可使用 `with self.action("检查审批状态"):` 包裹，把轮询合并为一个逻辑动作。
-- 日志不记录填写值、原生定位器表达式及异常原文。别名、YAML 键、用例 ID 和自定义动作名称应使用非敏感描述。截图仅遮盖常规输入框，页面回显、测试源码、原生报错和 Trace 仍可能包含数据。使用虚构测试数据，分享前检查附件。
+- 日志不记录填写值、原生定位器表达式及异常原文。别名、定位键、用例 ID 和自定义动作名称应使用非敏感描述。截图仅遮盖常规输入框，页面回显、测试源码、原生报错和 Trace 仍可能包含数据。使用虚构测试数据，分享前检查附件。
 
 可运行的场景见 [多用户与窗口](../tests/offline/test_driver_manager.py)、[元素操作](../tests/offline/test_element_actions.py) 和 [浏览器事件](../tests/offline/test_events.py)。

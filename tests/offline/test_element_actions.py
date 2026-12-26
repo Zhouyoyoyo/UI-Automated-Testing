@@ -9,6 +9,37 @@ from components.baidu_login import BaiduLoginPanel
 from core.base_page import BasePage
 
 
+def test_ui_reuses_page_and_action_log(ui, page, driver):
+    assert ui.page is page and ui.driver is driver
+    ui.page.set_content("<button onclick=\"this.textContent='已保存'\">保存</button>")
+    button = ui.page.get_by_role("button")
+    ui.click(button)
+    ui.expect_text(button, "已保存")
+    assert ui.log is driver.log
+
+
+def test_inline_locators_follow_frame_and_hide_values(ui):
+    class Editor(BasePage):
+        locators = {
+            "editor": "iframe",
+            "title": {"placeholder": "private-placeholder"},
+            "invalid": {"unsupported": "private-rule"},
+        }
+
+    ui.page.set_content(
+        """<input><iframe srcdoc='<input placeholder="private-placeholder">'></iframe>"""
+    )
+    editor = ui.get_page(Editor).in_frame("editor")
+    editor.fill("title", "private-input")
+    editor.expect_value("title", "private-input")
+    ui.expect_value(ui.page.locator("input"), "")
+    with pytest.raises(KeyError, match="Editor.*title") as unknown:
+        editor.click("private-unknown")
+    with pytest.raises(ValueError, match="Editor.invalid") as invalid:
+        editor.find("invalid")
+    assert "private-" not in str(unknown.value) + str(invalid.value) + ui.log.jsonl()
+
+
 def test_edit_with_yaml_and_locator(page):
     page.set_content('<input name="userName" onblur="this.dataset.done=1">')
     ui = BaiduLoginPanel(page)
@@ -25,13 +56,12 @@ def test_edit_with_yaml_and_locator(page):
     assert ui.attribute(field, "data-done") == "1"
 
 
-def test_check_select_upload_and_disabled_state(page):
+def test_check_select_upload_and_disabled_state(page, ui):
     page.set_content("""
       <input type="checkbox"><button disabled>确定</button>
       <select multiple><option value="a">甲</option><option value="b">乙</option></select>
       <input type="file" multiple onchange="this.dataset.count=this.files.length">
     """)
-    ui = BasePage(page)
     checkbox, select = page.get_by_role("checkbox"), page.locator("select")
     ui.check(checkbox)
     ui.check(checkbox)
@@ -52,7 +82,7 @@ def test_check_select_upload_and_disabled_state(page):
     assert ui.attribute(upload, "data-count") == "0"
 
 
-def test_pointer_gestures(page):
+def test_pointer_gestures(page, ui):
     page.set_content("""
       <button onmouseenter="this.dataset.hover=1" ondblclick="this.dataset.double=1"
               oncontextmenu="this.dataset.right=1;return false">操作</button>
@@ -61,7 +91,6 @@ def test_pointer_gestures(page):
            ondrop="event.preventDefault();this.innerText='完成'">目标</div>
       <p style="margin-top:200vh">底部</p>
     """)
-    ui = BasePage(page)
     button = page.get_by_role("button")
     ui.hover(button)
     ui.double_click(button)
@@ -74,14 +103,13 @@ def test_pointer_gestures(page):
     assert page.evaluate("window.scrollY > 0")
 
 
-def test_wait_for_async_render_and_assertions(page):
+def test_wait_for_async_render_and_assertions(page, ui):
     page.set_content("""
       <button onclick="setTimeout(() => {
           document.querySelector('ul').innerHTML='<li>甲</li><li>乙</li>';
           this.remove();
       }, 30)">开始</button><ul></ul>
     """)
-    ui = BasePage(page)
     button, rows = page.get_by_role("button"), page.locator("li")
     ui.expect_visible(button)
     assert not ui.is_visible(rows.first)
@@ -96,9 +124,8 @@ def test_wait_for_async_render_and_assertions(page):
     assert ui.text(rows.last) == "乙"
 
 
-def test_sensitive_failures_hide_input_and_assertion_values(page, caplog):
+def test_sensitive_failures_hide_input_and_assertion_values(page, ui, caplog):
     page.set_content('<input type="password">')
-    ui = BasePage(page)
     field = page.locator("input")
     secret = "private-value-placeholder"
     ui.fill(field, secret)

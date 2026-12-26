@@ -12,6 +12,8 @@ from urllib.parse import quote
 
 import pytest
 
+from core.config import REPORTS
+
 FIELDS = {"login_status", "login_message", "screenshot", "screenshots", "actions", "action_log"}
 ACTION_TEXT = ("time", "driver", "window", "owner", "action", "target")
 LABELS = {"passed": "通过", "flaky": "重试通过", "failed": "失败", "skipped": "跳过"}
@@ -20,7 +22,7 @@ LABELS = {"passed": "通过", "flaky": "重试通过", "failed": "失败", "skip
 def pytest_configure(config):
     # xdist 会将各 worker 的 report 发回主进程，由主进程统一落盘。
     if not hasattr(config, "workerinput") and not config.option.collectonly:
-        config.pluginmanager.register(Results(config.rootpath / "reports"))
+        config.pluginmanager.register(Results(REPORTS))
 
 
 @pytest.hookimpl(tryfirst=True)

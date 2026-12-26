@@ -17,11 +17,12 @@ def test_baidu_login(page: Page, request: pytest.FixtureRequest):
     allure.dynamic.id(case.id)
     result = BaiduLoginFlow(page).run(case)
 
+    description = result.description
     request.node.user_properties.extend(
-        [("login_status", result.status), ("login_message", result.description)]
+        [("login_status", result.status), ("login_message", description)]
     )
-    logging.info("%s ｜ %s", case.id, result.description)
-    allure.attach(result.description, "登录结果", allure.attachment_type.TEXT)
+    logging.info("%s ｜ %s", case.id, description)
+    allure.attach(description, "登录结果", allure.attachment_type.TEXT)
     # 演示要求判断是否真正登录。即使是预期中的账号错误，也要明确返回失败。
     if not result.succeeded:
-        pytest.fail(result.description, pytrace=False)
+        pytest.fail(description, pytrace=False)

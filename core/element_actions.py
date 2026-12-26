@@ -1,9 +1,10 @@
-"""供 BasePage 复用的同步元素操作。目标可以是 YAML 键，也可以是本页的 Locator。"""
+"""供 BasePage 复用的同步元素操作。目标可以是定位键或本页的 Locator。"""
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from re import Pattern
+from time import monotonic
 from typing import TYPE_CHECKING, Literal
 
 from playwright.sync_api import Error, FilePayload, Locator, expect
@@ -143,6 +144,20 @@ class ElementActions:
     def is_checked(self, target: Target, **options) -> bool:
         with self._element("检查勾选状态", target) as item:
             return item.is_checked(**options)
+
+    @staticmethod
+    def _wait_for_next_check(signal: Locator, deadline: float) -> bool:
+        """短等待后允许重新检查主文档与 iframe，若已到总时限则返回 False。"""
+        # 信号已可见但其他条件还不满足时，避免 wait_for 立即返回导致忙循环。
+        state = "hidden" if signal.is_visible() else "visible"
+        remaining = int((deadline - monotonic()) * 1000)
+        if remaining <= 0:  # Playwright 把 0 当作无限等待。
+            return False
+        try:
+            signal.wait_for(state=state, timeout=min(200, remaining))
+        except PlaywrightTimeout:
+            pass  # 本轮等待结束后仍需再读一次页面。
+        return True
 
     def wait_for(
         self,

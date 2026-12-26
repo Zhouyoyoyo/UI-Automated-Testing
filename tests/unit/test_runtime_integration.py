@@ -76,6 +76,8 @@ import os
 def test_retry(request, pytestconfig):
     assert os.environ["PYTEST_XDIST_WORKER_COUNT"] == "2"
     assert pytestconfig.option.browser == "firefox" and pytestconfig.option.ui_trace
+    if request.node.execution_count == 1:
+        raise TimeoutError("模拟短暂超时")
     assert request.node.execution_count == 2
 
 def test_other():
@@ -116,6 +118,10 @@ def test_live_disables_yaml_retries_and_rejects_explicit_parallelism(run_suite):
     source = """
 import pytest
 
+@pytest.mark.cases("not-installed-offline")
+def test_offline(case):
+    pass
+
 @pytest.mark.live
 def test_demo(pytestconfig, worker_id):
     opts = pytestconfig.option
@@ -123,3 +129,101 @@ def test_demo(pytestconfig, worker_id):
 """
     run_suite(source, "--live", "--no-email")
     run_suite(source, "--live", "--no-email", "-n1", expected=pytest.ExitCode.USAGE_ERROR)
+
+
+def test_retry_limits_cover_all_phases_and_block_mixed_failures(run_suite, tmp_path):
+    # 预期故障只在隔离的子项目执行，不把示范失败计入日常回归。
+    with (tmp_path / "profile.yaml").open("a", encoding="utf-8") as f:
+        f.write("\nretry: {timeout: 1, assertion: 0, business: 0, network: inherit, other: 0}\n")
+    run_suite(
+        """
+import pytest
+
+@pytest.fixture
+def offline():
+    raise ConnectionRefusedError("模拟网络故障")
+
+@pytest.fixture
+def cleanup():
+    yield
+    raise TimeoutError("模拟清理超时")
+
+def test_connection(offline):
+    pass
+
+def test_timeout():
+    raise TimeoutError("模拟超时")
+
+@pytest.mark.flaky(reruns=4)
+def test_business():
+    pytest.fail("业务拒绝")
+
+def test_mixed(cleanup):
+    assert False
+
+def test_bug():
+    raise ValueError("模拟数据错误")
+""",
+        "--reruns=2",
+        "--reruns-delay=0",
+        "--no-email",
+        expected=1,
+    )
+    data = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
+    attempts = {c["nodeid"].split("::")[-1]: c["attempts"] for c in data["cases"]}
+    assert data["counts"]["failed"] == 5
+    assert [a["retried"] for a in attempts["test_connection"]] == [True, True, False]
+    assert attempts["test_connection"][0]["failures"] == {"setup": "network"}
+    assert [a["retried"] for a in attempts["test_timeout"]] == [True, False]
+    for key, failures in [
+        ("test_mixed", {"call": "assertion", "teardown": "timeout"}),
+        ("test_business", {"call": "business"}),
+        ("test_bug", {"call": "other"}),
+    ]:
+        (attempt,) = attempts[key]
+        assert not attempt["retried"] and attempt["failures"] == failures
+
+
+def test_yaml_case_retry_isolation_and_environment_in_reports(run_suite, tmp_path):
+    (tmp_path / "test_data").mkdir()
+    (tmp_path / "test_data/rows.yaml").write_text(
+        "- {id: first, input: [private-value]}\n- {id: later, enabled: false}", encoding="utf-8"
+    )
+    with (tmp_path / "profile.yaml").open("a", encoding="utf-8") as f:
+        f.write("""
+environment: lab
+environments:
+  lab: {base_url: "https://lab.example.invalid/"}
+  qa: {base_url: "https://qa.example.invalid/", variables: {shop: private-shop}}
+retry: {assertion: 1, timeout: inherit}
+""")
+    run_suite(
+        """
+import pytest
+
+@pytest.mark.cases("rows")
+def test_form(env, case, request):
+    assert env.name == "qa" and env.variables["shop"] == "private-shop"
+    assert case["input"].pop() == "private-value"
+    assert request.node.execution_count == 2
+
+def test_filtered():
+    raise TimeoutError("由命令行过滤")
+""",
+        "--env",
+        "qa",
+        "--only-rerun=AssertionError",
+        "--no-email",
+        expected=1,
+    )
+    raw = (tmp_path / "reports/summary.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
+    html = (tmp_path / "reports/index.html").read_text(encoding="utf-8")
+    assert "private-" not in html + raw and "qa.example.invalid" not in html + raw
+    assert data["runtime"]["environment"] == "qa"
+    cases = {c.get("case_id"): c for c in data["cases"]}
+    assert cases["later"]["status"] == "skipped"
+    assert cases["first"]["status"] == "flaky"
+    assert cases["first"]["attempts"][0]["failures"] == {"call": "assertion"}
+    assert "执行阶段断言失败 · 已重跑" in html and "执行阶段操作超时 · 未重跑" in html
+    assert len(cases[None]["attempts"]) == 1

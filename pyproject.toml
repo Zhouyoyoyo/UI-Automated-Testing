@@ -2,6 +2,7 @@
 testpaths = ["tests"]
 addopts = "-ra --tb=short --strict-markers --alluredir=reports/allure-results"
 markers = [
+    "cases(name): 从 test_data 下的同名 YAML 逐行生成用例",
     "live: 在独立空白上下文中运行一次百度登录演示",
 ]
 log_cli = true

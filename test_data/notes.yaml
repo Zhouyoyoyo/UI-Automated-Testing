@@ -1,0 +1,12 @@
+# 每项生成一条用例。id 用于单独运行和报告检索，不要包含敏感数据。
+- id: note-normal
+  note: 请核对订单
+  expected: 已保存「请核对订单」
+
+- id: note-trim
+  note: "  需要复核  "
+  expected: 已保存「需要复核」
+
+- id: note-blank
+  note: "   "
+  expected: 备注不能为空

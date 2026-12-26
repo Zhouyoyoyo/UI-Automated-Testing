@@ -4,15 +4,22 @@ from math import isfinite
 
 import pytest
 
-from core.config import BROWSERS, SETTINGS, load_settings, resolve_browser
+from core.config import BROWSERS, SETTINGS, current_environment, load_settings, resolve_browser
 from hooks.mail import validate_email
 
-pytest_plugins = ["fixtures.browser", "hooks.results"]
+pytest_plugins = ["fixtures.browser", "hooks.cases", "hooks.retry", "hooks.results"]
+
+
+@pytest.fixture
+def env():
+    """获取当前环境的名称、入口地址和独立的业务变量副本。"""
+    return current_environment()
 
 
 def pytest_addoption(parser):
     group = parser.getgroup("UI 自动化")
     group.addoption("--ui-config", help="用指定 YAML 覆盖项目配置，替代 config.local.yaml")
+    group.addoption("--env", help="选择 config.yaml 中定义的业务环境")
     group.addoption("--live", action="store_true", help="只运行一次真实百度登录演示")
     group.addoption("--browser", choices=BROWSERS, help="浏览器引擎或已安装的品牌浏览器")
     group.addoption("--headed", action="store_true", default=None, help="显示浏览器窗口")
@@ -30,7 +37,7 @@ def pytest_cmdline_main(config):
     # xdist 在 pytest_configure 之前就根据 -n 计算进程数，必须先填入默认值。
     opt = config.option
     try:
-        settings = load_settings(opt.ui_config)
+        settings = load_settings(opt.ui_config, env=opt.env)
         if opt.no_email:
             settings["email"]["enabled"] = False
         validate_email(settings["email"])

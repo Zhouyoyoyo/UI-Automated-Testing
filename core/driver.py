@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, BrowserContext, Page
 
 from core.action_log import ActionLog
-from core.config import current_settings
+from core.config import current_environment, current_settings
 
 # 仅用于兼容现有 Page(raw_page) 构造方式。绑定时按上下文查找，不存在全局活动窗口。
 _scope: ContextVar[tuple["DriverManager", ...]] = ContextVar("driver_scope", default=())
@@ -200,6 +200,7 @@ class DriverManager:
         self.browser_config = current_settings()["browser"]
         self.log = log or ActionLog()
         self._drivers: dict[str, Driver] = {}
+        self.base_url = None if live else current_environment().base_url
         self.live = live
         self.trace = trace and not live
         self._token = None
@@ -241,6 +242,7 @@ class DriverManager:
                 raise ValueError(f"会话 {name} 已存在")
             defaults = self.browser_config
             settings = {
+                "base_url": self.base_url,
                 "locale": defaults["locale"],
                 "viewport": {
                     "width": defaults["viewport_width"],

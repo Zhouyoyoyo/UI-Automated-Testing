@@ -1,10 +1,10 @@
 # 运行参数与报告邮件
 
-平时只需修改项目根目录的 [config.yaml](../config.yaml)。浏览器、并发、重跑和邮件设置会同时用于从 IDE 和命令行启动的 Pytest。Windows 的 [run_demo.cmd](../run_demo.cmd) 也读这份配置。
+平时只需修改项目根目录的 [config.yaml](../config.yaml)。环境、浏览器、并发、重跑和邮件设置会同时用于从 IDE 和命令行启动的 Pytest。Windows 的 [run_demo.cmd](../run_demo.cmd) 也读这份配置。
 
 ## 先用一份配置跑起来
 
-在根目录创建 `config.local.yaml`，以下内容即可在本机打开 Edge，使用两个 worker，失败后等待 1 秒再重跑一次。这个可选文件已加入 .gitignore，可以只填写自己需要改的字段。
+在根目录创建 `config.local.yaml`，以下内容即可在本机打开 Edge，使用两个 worker，遇到超时或网络异常后等待 1 秒再重跑一次。这个可选文件已加入 .gitignore，可以只填写自己需要改的字段。
 
 ```yaml
 browser:
@@ -37,9 +37,15 @@ python -m pytest --ui-config=profiles/nightly.yaml --no-email
 1. [config.yaml](../config.yaml) 提供完整默认值，也是运行参数的清单。每个分组和字段只写一次。
 2. 自动读取 `config.local.yaml`。使用 `--ui-config` 时改用指定的覆盖文件，不再叠加个人文件。按字段覆盖，列表整体替换。
 3. 显式命令行参数优先。`--slowmo 0`、`-n 0`、`--reruns 0` 和各个关闭开关均可覆盖 YAML。运行结束后，在 `reports/index.html` 顶部或 `reports/summary.json` 的 `runtime` 核对生效值。
-4. 真实百度演示单次串行，始终关闭重跑和 Trace。`--live` 会忽略整个 execution 分组。显式要求并发、正数重跑或启用 Trace 会报错，避免误提交。使用 `--live` 不会自动禁用已启用的邮件，可另加 `--no-email`。
+4. 真实百度演示单次串行，始终关闭重跑和 Trace。`--live` 使用百度演示自身的入口地址，不套用多环境地址、`execution` 或 `retry` 策略。显式要求并发、正数重跑或启用 Trace 会报错，避免误提交。使用 `--live` 不会自动禁用已启用的邮件，可另加 `--no-email`。
 
 键名拼错、参数类型或范围不对、指定文件不存在时，启动阶段报错。布尔值用 `true` 或 `false`，数字不要加引号。测试数据和页面定位继续分别在 [test_data](../test_data) 和 [locators](../locators) 维护。
+
+## 多环境与数据
+
+`environment` 选定本轮环境，默认 `test`。`--env uat` 可以临时切到验收环境。`environments.<名称>.base_url` 由 DriverManager 应用到每个用户的 Context，`variables` 按键覆盖。测试函数按需接收 `env`。未定义的环境会在运行前报错，不会自动回退。
+
+`@pytest.mark.cases("notes")` 单独从 [test_data/notes.yaml](../test_data/notes.yaml) 读取数据。一组业务数据可以在不同环境复用。详见[三个 Demo、数据格式与报告示例](yaml-demos.md)。
 
 ## 浏览器与启动方式
 
@@ -62,12 +68,13 @@ python -m pytest --ui-config=profiles/nightly.yaml --no-email
 | --- | --- | --- |
 | `execution.workers` | `-n 0`、`-n 2`、`-n auto` | 0 为本进程串行，正整数指定 xdist 进程数，auto 由 xdist 计算 |
 | `execution.reruns` | `--reruns 2` | 首次执行之外允许的重跑次数。设为 2 时最多执行 3 次 |
+| `retry.<类别>` | 通过 `--ui-config` 选择策略文件 | `inherit` 沿用重跑总上限，0 禁用，正整数进一步收窄。默认只有超时和网络异常允许重跑 |
 | `execution.reruns_delay_s` | `--reruns-delay 0.5` | 失败到下一次尝试的间隔，单位为秒，可用小数 |
 | `execution.trace_on_failure` | `--ui-trace` 或 `--no-ui-trace` | 离线调试时为失败的会话保留 Trace |
 
 `workers` 控制并发用例数。四窗口 Demo 内的两个用户仍属于同一用例，在同一个 worker 中由两个 Context 隔离。每次重跑都会重新创建管理器和日志。重试通过标记为 `flaky`，只算一条最终结果，每次尝试都保留在 `attempts`。
 
-[GitHub Actions](../.github/workflows/offline.yml) 的离线检查显式传入 `-n 2`，这一项优先于本地并发默认值。测试函数的 `@pytest.mark.flaky` 可按 pytest-rerunfailures 的规则覆盖全局默认次数。只想重跑超时异常时可以另加 `--only-rerun TimeoutError`。
+[GitHub Actions](../.github/workflows/offline.yml) 的离线检查显式传入 `-n 2`，这一项优先于本地并发默认值。测试函数的 `@pytest.mark.flaky` 可按 pytest-rerunfailures 的规则覆盖全局默认次数。`retry` 对每次失败仍然生效。升级后即使指定 `--reruns 2`，断言、业务和其他异常默认也不重跑。旧项目如需对所有类型沿用总次数，把五类都设为 `inherit`。仅筛选超时还可用 `--only-rerun TimeoutError`。[分类和次数示例](yaml-demos.md#3-按失败类型重跑)
 
 ## 配置报告邮件
 
@@ -103,6 +110,7 @@ email:
 | 阶段 | 代码及职责 |
 | --- | --- |
 | 准备运行 | [core/config.py](../core/config.py) 读取、验证并合并字段。[conftest.py](../conftest.py) 在 xdist 计算进程数前填入缺省参数，并为本次执行保存配置快照 |
+| 收集数据和限制重跑 | [hooks/cases.py](../hooks/cases.py) 为每行生成测试项。[hooks/retry.py](../hooks/retry.py) 在各阶段生成结果时判断失败类型和本轮资格 |
 | 创建浏览器 | [fixtures/browser.py](../fixtures/browser.py) 按生效的参数启动浏览器。[core/driver.py](../core/driver.py) 对每个用户创建 Context，应用视口、语言与超时 |
 | 汇总与投递 | [hooks/results.py](../hooks/results.py) 在主进程汇总所有用例，生成本机和附件视图。[hooks/mail.py](../hooks/mail.py) 按策略投递 |
 | 回归测试 | [配置和启动](../tests/unit/test_runtime_config.py)、[邮件](../tests/unit/test_mail.py)、[并发与重跑集成](../tests/unit/test_runtime_integration.py) 使用临时文件和模拟 SMTP，无需真实邮箱 |

@@ -2,6 +2,7 @@
 
 import pytest
 
+from components.baidu_login import BaiduLoginPanel
 from flows.baidu_login import BaiduLoginFlow
 from pages.baidu_home import BaiduHome
 
@@ -129,4 +130,22 @@ def test_challenge_preserves_redacted_error_text(page, baidu_stub):
     assert result.status == "challenge"
     assert "账号 [测试账号] 需验证" in result.message
     assert "@example.invalid" not in result.message
+    assert len(submissions) == 1
+
+
+def test_challenge_appears_while_reading_error(page, baidu_stub, monkeypatch):
+    """模拟异步回包刚好发生在读错误文字前，验证码与错误文字同一轮出现。"""
+    submissions = baidu_stub(outcome="disappear")
+    original = BaiduLoginPanel.error_message
+
+    def read_after_update(panel):
+        if not panel.page.locator('[name="verifyCode"]').count():
+            panel.page.evaluate("""() => document.body.insertAdjacentHTML("beforeend",
+                '<div class="login-error">需验证</div><input name="verifyCode">')""")
+        return original(panel)
+
+    monkeypatch.setattr(BaiduLoginPanel, "error_message", read_after_update)
+    result = BaiduLoginFlow(page).run(timeout_ms=2500)
+    assert result.status == "challenge"
+    assert "需验证" in result.message
     assert len(submissions) == 1

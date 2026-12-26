@@ -15,3 +15,6 @@ allure-results/
 allure-report/
 test-results/
 *.log
+
+# 仅本机使用的运行配置
+/config.local.yaml

@@ -12,7 +12,8 @@ from urllib.parse import quote
 
 import pytest
 
-from core.config import REPORTS
+from core.config import REPORTS, current_settings
+from hooks.mail import deliver_report, should_send
 
 FIELDS = {"login_status", "login_message", "screenshot", "screenshots", "actions", "action_log"}
 ACTION_TEXT = ("time", "driver", "window", "owner", "action", "target")
@@ -22,7 +23,20 @@ LABELS = {"passed": "通过", "flaky": "重试通过", "failed": "失败", "skip
 def pytest_configure(config):
     # xdist 会将各 worker 的 report 发回主进程，由主进程统一落盘。
     if not hasattr(config, "workerinput") and not config.option.collectonly:
-        config.pluginmanager.register(Results(REPORTS))
+        opt = config.option
+        # 仅记录生效的非敏感参数，便于复现。不要将整个配置或邮件地址写入报告。
+        runtime = {
+            "browser": opt.browser,
+            "headed": opt.headed,
+            "slowmo_ms": opt.slowmo,
+            "workers": 0,
+            "reruns": opt.force_reruns if opt.force_reruns is not None else opt.reruns or 0,
+            "reruns_delay_s": opt.reruns_delay or 0,
+            "trace_on_failure": opt.ui_trace,
+        }
+        config.pluginmanager.register(
+            Results(REPORTS, runtime=runtime, email=current_settings()["email"])
+        )
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -95,9 +109,16 @@ def _collect(attempt: dict, name: str, value):
 
 
 class Results:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, runtime: dict | None = None, email: dict | None = None):
+        self.email = email
+        self.runtime = runtime
         self.directory = directory
         self.history: dict[str, dict[int, dict]] = {}
+
+    def pytest_xdist_setupnodes(self, specs):
+        # 记录 xdist 展开 auto 和多进程规格后的实际节点数。
+        if self.runtime is not None:
+            self.runtime["workers"] = len(specs)
 
     def pytest_runtest_logreport(self, report):
         number = getattr(report, "rerun", 0) + 1
@@ -134,6 +155,7 @@ class Results:
         return {
             "counts": {"total": len(cases), **{k: counts[k] for k in LABELS}},
             "cases": cases,
+            **({"runtime": self.runtime} if self.runtime else {}),
         }
 
     def pytest_sessionfinish(self):
@@ -143,6 +165,9 @@ class Results:
             json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         (self.directory / "index.html").write_text(render_html(data), encoding="utf-8")
+        # 只有主进程注册了 Results，所有尝试汇总完毕后才发一封。
+        if self.email and should_send(self.email, data):
+            deliver_report(self.email, data, render_html(data, standalone=True))
 
 
 def _actions_html(attempt: dict) -> str:
@@ -173,7 +198,7 @@ def _actions_html(attempt: dict) -> str:
     )
 
 
-def _attempt_html(attempt: dict) -> str:
+def _attempt_html(attempt: dict, *, standalone: bool) -> str:
     names = {"setup": "准备", "call": "执行", "teardown": "清理"}
     phases = " · ".join(
         f"{names.get(k, k)} {LABELS.get(v, '重试' if v == 'rerun' else v)}"
@@ -181,13 +206,13 @@ def _attempt_html(attempt: dict) -> str:
     )
     info = attempt.get("login_message") or attempt.get("login_status", "")
     links = []
-    if log := attempt.get("action_log"):
+    if not standalone and (log := attempt.get("action_log")):
         links.append(f'<a href="{quote(log)}" download>下载 JSONL 日志</a>')
-    if images := attempt.get("screenshots"):
+    if not standalone and (images := attempt.get("screenshots")):
         for shot in images:
             label = " / ".join(filter(None, (shot["driver"], shot["window"])))
             links.append(f'<a href="{quote(shot["path"])}">截图 · {escape(label)} ↗</a>')
-    elif image := attempt.get("screenshot"):
+    elif not standalone and (image := attempt.get("screenshot")):
         links.append(f'<a href="{quote(image)}">查看失败截图 ↗</a>')
     return (
         f"<li>第 {attempt['number']} 次 · {LABELS[attempt['status']]}"
@@ -197,7 +222,7 @@ def _attempt_html(attempt: dict) -> str:
     )
 
 
-def render_html(data: dict) -> str:
+def render_html(data: dict, *, standalone: bool = False) -> str:
     counts = data["counts"]
     cards = "".join(
         f'<div class="{key}">{label}<b>{counts[key]}</b></div>' for key, label in LABELS.items()
@@ -207,13 +232,23 @@ def render_html(data: dict) -> str:
     for case in sorted(data["cases"], key=lambda c: priority[c["status"]]):
         status = case["status"]
         expanded = " open" if status in {"failed", "flaky"} else ""
-        details = "".join(_attempt_html(a) for a in case["attempts"])
+        details = "".join(_attempt_html(a, standalone=standalone) for a in case["attempts"])
         rows.append(
             f'<details{expanded}><summary><span class="{status}">{LABELS[status]}</span> '
             f"{escape(case['nodeid'])}</summary><ul>{details}</ul></details>"
         )
     template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
+    runtime = ""
+    if cfg := data.get("runtime"):
+        workers = f"{cfg['workers']} 个 worker" if cfg["workers"] else "串行"
+        runtime = (
+            f"{cfg['browser']} · {'有界面' if cfg['headed'] else '无头'} · "
+            f"慢放 {cfg['slowmo_ms']} ms · {workers} · 默认重跑 {cfg['reruns']} 次 · "
+            f"间隔 {cfg['reruns_delay_s']} s · 失败 Trace {'开' if cfg['trace_on_failure'] else '关'}"
+        )
     return Template(template).substitute(
+        runtime=escape(runtime),
+        summary_link="" if standalone else '<a href="summary.json">查看 JSON ↗</a>',
         total=counts["total"],
         cards=cards,
         rows="".join(rows),

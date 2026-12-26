@@ -9,6 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, BrowserContext, Page
 
 from core.action_log import ActionLog
+from core.config import current_settings
 
 # 仅用于兼容现有 Page(raw_page) 构造方式。绑定时按上下文查找，不存在全局活动窗口。
 _scope: ContextVar[tuple["DriverManager", ...]] = ContextVar("driver_scope", default=())
@@ -196,6 +197,7 @@ class DriverManager:
         live: bool = False,
     ):
         self.browser = browser
+        self.browser_config = current_settings()["browser"]
         self.log = log or ActionLog()
         self._drivers: dict[str, Driver] = {}
         self.live = live
@@ -237,9 +239,13 @@ class DriverManager:
         with self.log.action(name, "main", "DriverManager", "创建会话"):
             if name in self._drivers:
                 raise ValueError(f"会话 {name} 已存在")
+            defaults = self.browser_config
             settings = {
-                "locale": "zh-CN",
-                "viewport": {"width": 1440, "height": 920},
+                "locale": defaults["locale"],
+                "viewport": {
+                    "width": defaults["viewport_width"],
+                    "height": defaults["viewport_height"],
+                },
                 "service_workers": "allow" if self.live else "block",
                 **options,
             }
@@ -247,8 +253,8 @@ class DriverManager:
                 storage_state=None if self.live else storage_state, **settings
             )
             try:
-                context.set_default_timeout(10000)
-                context.set_default_navigation_timeout(20000)
+                context.set_default_timeout(defaults["timeout_ms"])
+                context.set_default_navigation_timeout(defaults["navigation_timeout_ms"])
                 if self.trace:
                     context.tracing.start(screenshots=True, snapshots=True)
                 driver = Driver(self, name, context)

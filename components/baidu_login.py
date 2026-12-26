@@ -105,7 +105,8 @@ class BaiduLoginPanel(BasePage):
         message = ""
         password_visible = False
         for panel in cls.panels(page):
-            panel.check_challenge(credentials)
+            # 同一次页面更新可能同时带来错误和验证码。读完提示再核对验证，避免提前返回拒绝。
             message = message or panel.error_message()
             password_visible = password_visible or panel.visible("password").is_visible()
+            panel.check_challenge(credentials)
         return credentials.redact(message), password_visible

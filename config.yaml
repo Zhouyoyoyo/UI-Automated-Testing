@@ -1,0 +1,38 @@
+# 项目运行配置。个人差异可在同目录 config.local.yaml 只写需要覆盖的字段。
+# 命令行 > 指定的覆盖文件或 config.local.yaml > 本文件。时间单位见字段后缀。
+browser:
+  name: auto             # Windows 优先已安装的 Edge，其他情况用 chromium
+                         # 也可填 chromium / msedge / chrome / firefox / webkit
+  headed: false          # 普通 pytest 是否显示窗口
+  slowmo_ms: 0
+  locale: zh-CN
+  viewport_width: 1440
+  viewport_height: 920
+  timeout_ms: 10000      # Playwright 默认操作超时
+  navigation_timeout_ms: 20000
+
+execution:
+  workers: 0             # 0 为串行，正整数为 worker 数，auto 交给 xdist
+  reruns: 0              # 首次失败后额外重跑的次数
+  reruns_delay_s: 0      # 两次尝试之间的等待秒数，支持小数
+  trace_on_failure: false
+  # 以上四项仅适用于离线测试。--live 始终单次串行，禁用 Trace。
+
+demo:
+  headed: true           # 双击 run_demo.cmd 运行真实演示的专用显示参数
+  slowmo_ms: 350         # run_demo.cmd offline 沿用 browser 的显示参数
+  open_report: true      # 两种脚本入口结束时是否打开 reports/index.html
+
+email:
+  enabled: false         # 建议只在受信任的个人或 CI 覆盖文件中启用
+  when: on_failure       # on_failure 仅最终失败时发送，always 每轮有结果就发
+  host: ""               # SMTP 主机名
+  port: 465
+  security: ssl          # ssl 为直接 TLS，starttls 为连接后升级 TLS
+  timeout_s: 15
+  username_env: UI_SMTP_USERNAME  # 填环境变量名，不能在 YAML 填账号或密码
+  password_env: UI_SMTP_PASSWORD
+  sender: ""             # 发件邮箱
+  to: []                 # 收件人列表，如 ["qa@example.com", "owner@example.com"]
+  cc: []                 # 抄送人列表，如 ["lead@example.com"]
+  subject: UI 自动化测试报告

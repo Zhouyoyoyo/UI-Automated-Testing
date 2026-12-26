@@ -26,22 +26,12 @@ if errorlevel 1 (
 "%PY%" -m pip install --disable-pip-version-check -q -r requirements.txt
 if errorlevel 1 goto :error
 
-set "BROWSER=chromium"
-for %%D in ("%ProgramFiles(x86)%" "%ProgramFiles%" "%LocalAppData%") do (
-    if exist "%%~D\Microsoft\Edge\Application\msedge.exe" set "BROWSER=msedge"
-)
-if "%BROWSER%"=="chromium" (
-    "%PY%" -m playwright install chromium
-    if errorlevel 1 goto :error
-)
-
 if /i "%~1"=="offline" (
-    "%PY%" -m pytest --browser "%BROWSER%" -q
+    "%PY%" run_demo.py offline
 ) else (
-    "%PY%" -m pytest --live --browser "%BROWSER%" --headed --slowmo 350 -q
+    "%PY%" run_demo.py
 )
 set "RESULT=%ERRORLEVEL%"
-if %RESULT% LEQ 1 if exist "reports\index.html" start "" "%CD%\reports\index.html"
 if %RESULT% GTR 1 pause
 popd
 exit /b %RESULT%

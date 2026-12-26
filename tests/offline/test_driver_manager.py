@@ -6,6 +6,7 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from core.base_page import BasePage
+from core.config import current_settings
 from core.driver import DriverManager
 
 SITE = "https://demo.example.invalid/"
@@ -50,6 +51,18 @@ def test_two_users_share_browser_but_not_identity(drivers, driver, page):
     rows = [r for r in driver.log.records if r["action"] == "填写"]
     assert [r["driver"] for r in rows] == ["default", "reviewer"]
     assert author.driver is not other.driver and author.log is other.log
+
+
+def test_context_defaults_and_per_user_override(drivers):
+    options = current_settings()["browser"]
+    expected = {"width": options["viewport_width"], "height": options["viewport_height"]}
+    alternative = {"width": 990, "height": 670}
+    author = drivers.default
+    reviewer = drivers.new("reviewer", viewport=alternative)
+    assert author.page.viewport_size == expected
+    assert reviewer.page.viewport_size == alternative
+    assert author.new_tab("detail").viewport_size == expected
+    assert reviewer.new_tab("detail").viewport_size == alternative
 
 
 def test_get_page_pins_selected_window_and_keeps_shared_log(drivers, page):
@@ -181,6 +194,7 @@ def test_nested_frames_return_to_root(page):
 
 def test_direct_driver_lifecycle_and_navigation(browser):
     with DriverManager(browser) as sessions:
+        assert sessions.browser_config is current_settings()["browser"]
         user = sessions.new("a")
         mount(user)
         ui = BasePage(user)

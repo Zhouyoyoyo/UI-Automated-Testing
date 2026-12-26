@@ -1,5 +1,9 @@
 # 多用户、窗口与页面操作
 
+[统一运行配置与报告邮件](runtime-config.md) · [项目默认参数](../config.yaml)
+
+浏览器类型、视口、语言和默认超时由运行配置提供。使用 `drivers.new("B", locale="en-US")` 可以仅覆盖 B 的 Context 语言。
+
 ## 先选操作对象
 
 Playwright 将浏览器进程、用户会话和页面分开管理。本项目提供的 `Driver` 是对一个 `BrowserContext` 和其中所有窗口的封装。Pytest 在每次用例执行时创建一个 `DriverManager`，并在结束时关闭它创建的所有上下文。重跑会重新创建管理器。

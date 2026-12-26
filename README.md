@@ -2,11 +2,11 @@
 
 用 **Python + Playwright + Pytest** 实现的 UI 自动化测试框架。示例从百度首页右上角的“登录”进入，切换到用户名登录，生成随机测试邮箱和密码，检查协议，提交一次并读取页面结果。
 
-[多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
+[统一运行配置](config.yaml) · [参数优先级与报告邮件](docs/runtime-config.md) · [多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
 
 ## Windows 快速演示
 
-安装 Python 3.11 或更高版本，建议使用 3.12。下载或克隆项目后，在项目根目录双击 **`run_demo.cmd`** 即可运行真实演示。首次执行会创建项目独立的 `.venv` 并安装依赖。优先使用本机 Edge，未检测到 Edge 时安装 Playwright Chromium。执行结束自动打开中文 HTML 报告。
+安装 Python 3.11 或更高版本，建议使用 3.12。下载或克隆项目后，在项目根目录双击 **`run_demo.cmd`** 即可运行真实演示。首次执行会创建项目独立的 `.venv` 并安装依赖。默认优先使用本机 Edge，未检测到 Edge 时安装 Playwright Chromium。可以在 config.yaml 改用其他浏览器。执行结束默认自动打开中文 HTML 报告。
 
 也可以在 PowerShell 里运行。
 
@@ -19,6 +19,30 @@ cd UI-Automated-Testing
 **随机账号通常会被拒绝。** 演示用例以实际登录成功为通过条件，登录失败会显示页面提示并返回退出码 1。程序使用保留域名 `@example.invalid`，不会使用电脑上已登录的浏览器资料或真实账号。遇到验证码或安全验证就停止，不会反复提交。
 
 如果演讲现场网络不稳定，可以运行 `.\run_demo.cmd offline`。安装依赖后，离线套件用真实浏览器操作本地模拟页面，验证每种业务结果是否识别正确，不向百度发送请求。
+
+## 统一配置浏览器、并发、重跑与邮件
+
+维护 [config.yaml](config.yaml) 即可。个人差异可写在项目根目录的 `config.local.yaml`，该文件已被 Git 忽略，只需要写要改的字段。例如，以下配置让本机用 Edge 启动两个 worker，失败后间隔 1 秒重跑 1 次。
+
+```yaml
+browser:
+  name: msedge
+execution:
+  workers: 2
+  reruns: 1
+  reruns_delay_s: 1
+```
+
+| 分组 | 用途 |
+| --- | --- |
+| `browser` | 浏览器、窗口显示、慢放、语言、视口、操作及导航超时 |
+| `execution` | 离线并发数、重跑次数、重跑间隔、失败 Trace |
+| `demo` | 双击演示的显示和慢放设置、脚本是否打开报告 |
+| `email` | 发送开关、触发条件、SMTP、发件人、收件人、抄送、主题及凭据环境变量名 |
+
+命令行优先。例如 `python -m pytest -n 0 --reruns 0 --headless --no-email` 临时串行、关闭重跑、无头且不发邮件。真实百度演示始终单次串行并禁用 Trace。报告首页与 JSON 的 `runtime` 字段记录生效参数。
+
+**报告邮件默认关闭。** 启用后由主进程按最终结果发送一封，附独立 HTML 和 JSON。支持仅失败时发送或每轮发送。SMTP 账号与授权码从环境变量读取。[完整配置示例和发送规则](docs/runtime-config.md)
 
 ## 只写一个用例文件
 
@@ -102,7 +126,7 @@ python -m pytest
 | 两个 worker 并发执行离线套件 | `python -m pytest -n 2` |
 | 仅对匹配超时异常的离线用例重跑一次 | `python -m pytest --reruns 1 --only-rerun TimeoutError --ui-trace` |
 
-默认执行排除 `live` 标记。加 `--live` 后仅选择真实演示用例，禁用并发、重跑与 Trace。浏览器可选 `chromium`、`msedge`、`chrome`、`firefox`、`webkit`，需要提前准备对应浏览器。非品牌浏览器也可通过环境变量 `UI_BROWSER_PATH` 指定本机可执行文件。
+默认执行排除 `live` 标记。加 `--live` 后仅选择真实演示用例，禁用并发、重跑与 Trace。浏览器可选 `auto`、`chromium`、`msedge`、`chrome`、`firefox`、`webkit`，需要提前准备对应浏览器。非品牌浏览器也可通过环境变量 `UI_BROWSER_PATH` 指定本机可执行文件。
 
 ## 从用例读到浏览器操作
 
@@ -117,8 +141,9 @@ python -m pytest
 | 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 百度示例从 YAML 加载参数，运行时生成账号密码，脱敏后报告 |
 | 通用操作 | [元素与断言](core/element_actions.py)、[弹窗和事件](core/events.py)、[动作日志](core/action_log.py) | 输入、选择、拖放、文件、原生弹窗和网页弹窗等动作统一记录 |
 | 多用户与窗口 | [DriverManager 和 Driver](core/driver.py) | 一个会话对应一个 Context，支持跨窗口操作、用户隔离和显式登录态复用 |
+| 运行配置 | [config.yaml](config.yaml)、[加载与校验](core/config.py)、[脚本入口](run_demo.py) | 维护项目默认值、局部覆盖和脚本启动选项 |
 | 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建会话管理器，结束后关闭 |
-| 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试后通过的用例 |
+| 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试通过，再按策略[投递邮件](hooks/mail.py) |
 | 回归验证 | [tests/offline](tests/offline/)、[tests/unit](tests/unit/) | 使用本地拦截页面覆盖交互分支，并独立测试数据与报告逻辑 |
 
 ### 新增用例需要维护哪些文件？

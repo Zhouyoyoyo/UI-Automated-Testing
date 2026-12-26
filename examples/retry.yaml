@@ -1,0 +1,11 @@
+# 仅用于离线故障演示。每条至多重跑 2 次，超时限 1 次，网络异常沿用总上限。
+execution:
+  reruns: 2
+  reruns_delay_s: 0.1
+retry:
+  timeout: 1
+  network: inherit
+  assertion: 0
+  business: 0
+email:
+  enabled: false

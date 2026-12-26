@@ -2,7 +2,7 @@
 
 用 **Python + Playwright + Pytest** 实现的 UI 自动化测试框架。示例从百度首页右上角的“登录”进入，切换到用户名登录，生成随机测试邮箱和密码，检查协议，提交一次并读取页面结果。
 
-[统一运行配置](config.yaml) · [参数优先级与报告邮件](docs/runtime-config.md) · [多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
+[统一运行配置](config.yaml) · [多环境、数据参数化与分类重跑 Demo](docs/yaml-demos.md) · [参数优先级与报告邮件](docs/runtime-config.md) · [多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
 
 ## Windows 快速演示
 
@@ -20,9 +20,25 @@ cd UI-Automated-Testing
 
 如果演讲现场网络不稳定，可以运行 `.\run_demo.cmd offline`。安装依赖后，离线套件用真实浏览器操作本地模拟页面，验证每种业务结果是否识别正确，不向百度发送请求。
 
-## 统一配置浏览器、并发、重跑与邮件
+## 用三个离线 Demo 熟悉 YAML
 
-维护 [config.yaml](config.yaml) 即可。个人差异可写在项目根目录的 `config.local.yaml`，该文件已被 Git 忽略，只需要写要改的字段。例如，以下配置让本机用 Edge 启动两个 worker，失败后间隔 1 秒重跑 1 次。
+装好依赖和浏览器后，在项目根目录的虚拟环境执行。三个 Demo 可以合在一条命令里跑，方便对照同一份报告。
+
+```powershell
+python -m pytest tests/offline/test_environment.py tests/offline/test_yaml_cases.py examples/retry_demo.py --env uat --ui-config=examples/retry.yaml -n 2 --no-email -q
+```
+
+| 想验证什么 | 从这里开始 | 报告中应看到什么 |
+| --- | --- | --- |
+| 切换环境 | [订单审批](tests/offline/test_environment.py) 使用 `ui.goto("orders/42")`，改 `--env` 即可切换 | 两个用户使用同一环境，审批后原用户读到新状态 |
+| 一组步骤跑多条数据 | [备注表单](tests/offline/test_yaml_cases.py) 使用 `@pytest.mark.cases("notes")`，在 [notes.yaml](test_data/notes.yaml) 增加行 | 正常、去空格、全空格三条独立结果 |
+| 按失败类型重跑 | [故障演示](examples/retry_demo.py) 使用 [重跑配置](examples/retry.yaml) | 超时重跑 1 次，连接中断重跑 2 次，最后两条均为“重试通过” |
+
+在 `reports/index.html` 查看 6 条最终结果，4 条直接通过、2 条重试通过。日常执行 `python -m pytest` 只收集前两个 Demo 和其他常规测试。三个 Demo 都使用本地页面或模拟响应。[分步运行、新增数据、重跑策略与报告字段](docs/yaml-demos.md)
+
+## 统一配置环境、浏览器、并发、重跑与邮件
+
+维护 [config.yaml](config.yaml) 即可。个人差异可写在项目根目录的 `config.local.yaml`，该文件已被 Git 忽略，只需要写要改的字段。例如，以下配置让本机用 Edge 启动两个 worker，发生超时或网络异常后间隔 1 秒重跑 1 次。
 
 ```yaml
 browser:
@@ -35,8 +51,10 @@ execution:
 
 | 分组 | 用途 |
 | --- | --- |
+| `environment`、`environments` | 默认环境、各环境的基础地址与业务变量，临时切换用 `--env` |
 | `browser` | 浏览器、窗口显示、慢放、语言、视口、操作及导航超时 |
 | `execution` | 离线并发数、重跑次数、重跑间隔、失败 Trace |
+| `retry` | 按超时、网络、断言、业务和其他异常限制重跑，项目默认总次数为 0 |
 | `demo` | 双击演示的显示和慢放设置、脚本是否打开报告 |
 | `email` | 发送开关、触发条件、SMTP、发件人、收件人、抄送、主题及凭据环境变量名 |
 
@@ -141,6 +159,7 @@ python -m pytest
 | 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 百度示例从 YAML 加载参数，运行时生成账号密码，脱敏后报告 |
 | 通用操作 | [元素与断言](core/element_actions.py)、[弹窗和事件](core/events.py)、[动作日志](core/action_log.py) | 输入、选择、拖放、文件、原生弹窗和网页弹窗等动作统一记录 |
 | 多用户与窗口 | [DriverManager 和 Driver](core/driver.py) | 一个会话对应一个 Context，支持跨窗口操作、用户隔离和显式登录态复用 |
+| 数据驱动与重跑 | [参数展开](hooks/cases.py)、[失败分类](hooks/retry.py) | 收集时按行 ID 生成用例，每次执行拿独立的数据副本，失败后判断是否允许重跑 |
 | 运行配置 | [config.yaml](config.yaml)、[加载与校验](core/config.py)、[脚本入口](run_demo.py) | 维护项目默认值、局部覆盖和脚本启动选项 |
 | 运行环境 | [fixtures/browser.py](fixtures/browser.py)、[conftest.py](conftest.py) | 每个 worker 复用浏览器，每条用例或每次重跑新建会话管理器，结束后关闭 |
 | 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试通过，再按策略[投递邮件](hooks/mail.py) |
@@ -154,7 +173,7 @@ python -m pytest
 | 同一控件反复使用 | 在 Page 类上用 `locators` 声明一次，直接调用 `fill`、`click`、`expect_value` 等方法 |
 | 操作有业务规则 | 把模式识别、状态核对、异常处理等收进页面或组件方法。单纯转发一次点击通常可以省掉 |
 | 选择器多、页面经常改版 | 把定位表移至 `locators/` 的 YAML，原来的定位键和调用代码可以保持不变 |
-| 数据量大或需要独立维护 | 在 `test_data/` 管理场景数据，与元素定位分开 |
+| 数据量大或需要独立维护 | 用 `@pytest.mark.cases("notes")` 和 `case` 读取 `test_data/notes.yaml`，新增同类场景只改 YAML |
 | 多个用例共同维护同一段流程 | 抽取共享 Flow，测试函数决定业务预期 |
 
 例如 [四窗口示例](tests/offline/test_two_users_four_windows.py) 直接在测试函数里协调两名用户。[百度登录](flows/baidu_login.py) 则由多条用例共享，统一返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查提示和提交次数，[真实登录用例](tests/live/test_baidu_login.py)判定登录失败。

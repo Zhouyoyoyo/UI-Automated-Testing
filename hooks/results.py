@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import pytest
 
-from core.config import REPORTS, current_settings
+from core.config import FAILURE_CATEGORIES, REPORTS, current_settings, valid_identifier
 from hooks.mail import deliver_report, should_send
 
 FIELDS = {"login_status", "login_message", "screenshot", "screenshots", "actions", "action_log"}
@@ -25,7 +25,10 @@ def pytest_configure(config):
     if not hasattr(config, "workerinput") and not config.option.collectonly:
         opt = config.option
         # 仅记录生效的非敏感参数，便于复现。不要将整个配置或邮件地址写入报告。
+        settings = current_settings()
         runtime = {
+            "environment": "baidu-live" if opt.live else settings["environment"],
+            "retry": {} if opt.live else settings["retry"],
             "browser": opt.browser,
             "headed": opt.headed,
             "slowmo_ms": opt.slowmo,
@@ -34,9 +37,7 @@ def pytest_configure(config):
             "reruns_delay_s": opt.reruns_delay or 0,
             "trace_on_failure": opt.ui_trace,
         }
-        config.pluginmanager.register(
-            Results(REPORTS, runtime=runtime, email=current_settings()["email"])
-        )
+        config.pluginmanager.register(Results(REPORTS, runtime=runtime, email=settings["email"]))
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -113,6 +114,7 @@ class Results:
         self.email = email
         self.runtime = runtime
         self.directory = directory
+        self.case_ids = {}
         self.history: dict[str, dict[int, dict]] = {}
 
     def pytest_xdist_setupnodes(self, specs):
@@ -130,6 +132,15 @@ class Results:
         for name, value in report.user_properties:
             if name in FIELDS:
                 _collect(attempt, name, value)
+            elif name == "case_id" and valid_identifier(value):
+                self.case_ids[report.nodeid] = value
+            elif (
+                name == "failure_category"
+                and report.outcome in ("failed", "rerun")
+                and isinstance(value, str)
+                and value in FAILURE_CATEGORIES
+            ):
+                attempt.setdefault("failures", {})[report.when] = value
 
     def summary(self) -> dict:
         cases = []
@@ -150,7 +161,14 @@ class Results:
             final = attempts[-1]["status"]
             if final == "passed" and any(a["status"] == "failed" for a in attempts[:-1]):
                 final = "flaky"
-            cases.append({"nodeid": nodeid, "status": final, "attempts": attempts})
+            # 根据实际产生的下一次尝试标记重跑，避免被 CLI 过滤后仍报告“已重跑”。
+            for index, attempt in enumerate(attempts):
+                if "failures" in attempt:
+                    attempt["retried"] = index + 1 < len(attempts)
+            case = {"nodeid": nodeid, "status": final, "attempts": attempts}
+            if nodeid in self.case_ids:
+                case["case_id"] = self.case_ids[nodeid]
+            cases.append(case)
         counts = Counter(case["status"] for case in cases)
         return {
             "counts": {"total": len(cases), **{k: counts[k] for k in LABELS}},
@@ -205,6 +223,10 @@ def _attempt_html(attempt: dict, *, standalone: bool) -> str:
         for k, v in attempt["phases"].items()
     )
     info = attempt.get("login_message") or attempt.get("login_status", "")
+    if errors := attempt.get("failures"):
+        kinds = "、".join(f"{names[k]}阶段{FAILURE_CATEGORIES[v]}" for k, v in errors.items())
+        decision = "已重跑" if attempt["retried"] else "未重跑"
+        info = f"{kinds} · {decision}" + (f"\n{info}" if info else "")
     links = []
     if not standalone and (log := attempt.get("action_log")):
         links.append(f'<a href="{quote(log)}" download>下载 JSONL 日志</a>')
@@ -242,10 +264,17 @@ def render_html(data: dict, *, standalone: bool = False) -> str:
     if cfg := data.get("runtime"):
         workers = f"{cfg['workers']} 个 worker" if cfg["workers"] else "串行"
         runtime = (
-            f"{cfg['browser']} · {'有界面' if cfg['headed'] else '无头'} · "
+            f"环境 {cfg['environment']} · {cfg['browser']} · {'有界面' if cfg['headed'] else '无头'} · "
             f"慢放 {cfg['slowmo_ms']} ms · {workers} · 默认重跑 {cfg['reruns']} 次 · "
             f"间隔 {cfg['reruns_delay_s']} s · 失败 Trace {'开' if cfg['trace_on_failure'] else '关'}"
         )
+        if cfg["reruns"] and cfg["retry"]:
+            allowed = [
+                f"{FAILURE_CATEGORIES[k]} {cfg['reruns'] if n == 'inherit' else min(n, cfg['reruns'])} 次"
+                for k, n in cfg["retry"].items()
+                if n
+            ]
+            runtime += " · 允许重跑 " + ("、".join(allowed) or "无")
     return Template(template).substitute(
         runtime=escape(runtime),
         summary_link="" if standalone else '<a href="summary.json">查看 JSON ↗</a>',

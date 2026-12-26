@@ -4,12 +4,16 @@
 
 浏览器类型、视口、语言和默认超时由运行配置提供。使用 `drivers.new("B", locale="en-US")` 可以仅覆盖 B 的 Context 语言。
 
+多环境项目在 [config.yaml](../config.yaml) 声明基础地址。执行时传 `--env uat`，默认用户和 `drivers.new("B")` 都能调用 `ui.goto("orders/42")` 这样的相对导航。切换窗口或使用 `get_page()` 只改变操作对象，地址按目标 Context 解析。[双用户审批示例与路径规则](yaml-demos.md)
+
 ## 先选操作对象
 
 Playwright 将浏览器进程、用户会话和页面分开管理。本项目提供的 `Driver` 是对一个 `BrowserContext` 和其中所有窗口的封装。Pytest 在每次用例执行时创建一个 `DriverManager`，并在结束时关闭它创建的所有上下文。重跑会重新创建管理器。
 
 | 用例形参 | 范围 | 适合做什么 |
 | --- | --- | --- |
+| `env` | 当前测试本次执行 | 读取环境名、基础地址和变量副本，页面只用相对路径时可以省略 |
+| `case` | 标记 `@pytest.mark.cases` 的数据行 | 读取本行输入与预期，每次重跑都拿到新副本 |
 | `browser` | 每个 xdist worker 一个 Playwright Browser | 自定义浏览器上下文，一般业务不需要直接用 |
 | `drivers` | 当前用例本次执行 | 创建、获取、关闭不同用户的会话 |
 | `driver` | `drivers["default"]` | 管理当前用户的窗口、登录态和 Cookie |

@@ -1,0 +1,93 @@
+import json
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from hooks import cases
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("[]", "非空列表"),
+        ("- ", "非空字典"),
+        ("- note: private", "字符串 id"),
+        ("- id: 123", "字符串 id"),
+        ("- id: private@example.invalid", "字符串 id"),
+        ("- {id: a, enabled: 0}", "布尔值"),
+        ("- id: a\n- id: a", "id 重复"),
+        ("- {id: a, note: private, note: b}", "重复"),
+    ],
+    ids=["empty", "null", "missing", "numeric", "unsafe", "bad-flag", "same-id", "same-key"],
+)
+def test_invalid_cases_do_not_echo_data(tmp_path, monkeypatch, source, message):
+    monkeypatch.setattr(cases, "ROOT", tmp_path)
+    (tmp_path / "test_data").mkdir()
+    (tmp_path / "test_data/rows.yaml").write_text(source, encoding="utf-8")
+    with pytest.raises(ValueError, match=message) as exc:
+        cases._load_cases("rows")
+    assert "private" not in str(exc.value)
+
+
+@pytest.mark.parametrize("name", ["../outside", "/outside", r"..\outside", "C:outside"])
+def test_no_paths_in_marker(name):
+    with pytest.raises(ValueError, match="路径"):
+        cases._load_cases(name)
+
+
+def test_marker_requires_one_dataset_and_case_fixture():
+    marker = pytest.mark.cases("rows").mark
+    definition = SimpleNamespace(iter_markers=lambda _: [marker])
+    metafunc = SimpleNamespace(definition=definition, fixturenames=["ui"])
+    with pytest.raises(pytest.UsageError, match="case 参数"):
+        cases.pytest_generate_tests(metafunc)
+    definition.iter_markers = lambda _: [marker, marker]
+    with pytest.raises(pytest.UsageError, match="标记一次"):
+        cases.pytest_generate_tests(metafunc)
+
+
+def test_case_ids_skip_and_data_isolation(tmp_path):
+    # 在独立进程验证真实收集、参数序列化和每次调用的数据副本。
+    (tmp_path / "test_data").mkdir()
+    (tmp_path / "test_data/rows.yaml").write_text(
+        "- {id: normal, notes: [private]}\n- {id: later, enabled: false}", encoding="utf-8"
+    )
+    (tmp_path / "conftest.py").write_text(
+        "from pathlib import Path\nfrom hooks import cases\n"
+        "cases.ROOT = Path(__file__).parent\npytest_plugins = ['hooks.cases']\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_demo.py").write_text(
+        """
+import pytest
+
+@pytest.mark.cases("rows")
+@pytest.mark.parametrize("repeat", [1, 2])
+def test_form(case, request, repeat):
+    assert request.node.callspec.params["case"] == case["id"] == "normal"
+    assert case["notes"].pop() == "private"
+""",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env.update(PYTHONPATH=str(cases.ROOT), PYTHONUTF8="1")
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--alluredir=results"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    reports = [
+        json.loads(p.read_text(encoding="utf-8"))
+        for p in (tmp_path / "results").glob("*-result.json")
+    ]
+    assert sorted(r["status"] for r in reports) == ["passed", "passed", "skipped", "skipped"]
+    for report in reports:
+        params = {p["name"]: p["value"] for p in report["parameters"]}
+        assert params["case"] in {"'normal'", "'later'"}

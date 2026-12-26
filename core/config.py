@@ -1,11 +1,14 @@
 """运行配置与业务 YAML 分开加载。覆盖文件只替换显式声明的字段。"""
 
 import os
+import re
 import sys
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache
 from math import isfinite
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -14,11 +17,26 @@ REPORTS = ROOT / "reports"
 SETTINGS = ContextVar[dict | None]("ui_settings", default=None)
 BROWSERS = ("auto", "chromium", "msedge", "chrome", "firefox", "webkit")
 
+FAILURE_CATEGORIES = {
+    "timeout": "操作超时",
+    "network": "网络异常",
+    "assertion": "断言失败",
+    "business": "业务失败",
+    "other": "其他异常",
+}
+
+
+def valid_identifier(value: object) -> bool:
+    """环境名、数据集名和行 ID 共用这一规则，保证文件路径与报告标识可控。"""
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value))
+
 
 @cache
 def load_yaml(relative_path: str) -> dict:
-    with (ROOT / relative_path).open(encoding="utf-8") as file:
-        return yaml.safe_load(file)
+    data = read_mapping_or_list(ROOT / relative_path)
+    if not isinstance(data, dict):
+        raise ValueError(f"{relative_path} 顶层应为字典")
+    return data
 
 
 def resolve_browser(name: str) -> str:
@@ -41,7 +59,12 @@ def _nonnegative(n):
     return type(n) is int and n >= 0
 
 
+def _retry_limit(v):
+    return v == "inherit" or _nonnegative(v)
+
+
 _FIELDS = {
+    "retry": dict.fromkeys(FAILURE_CATEGORIES, _retry_limit),
     "browser": {
         "name": BROWSERS,
         "headed": bool,
@@ -76,27 +99,38 @@ _FIELDS = {
 }
 
 
-class _SettingsLoader(yaml.SafeLoader):
+class _UniqueLoader(yaml.SafeLoader):
     """拒绝同一分组或字段写两次，防止后一个值悄悄覆盖前一个。"""
 
     def construct_mapping(self, node, deep=False):
         mapping = super().construct_mapping(node, deep=deep)
         if len(mapping) != len(node.value):
-            raise ValueError("运行配置中存在重复的 YAML 键")
+            raise ValueError("存在重复的 YAML 键")
         return mapping
 
 
-def _read(path: Path) -> dict:
+def read_mapping_or_list(path: Path) -> object:
     try:
-        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_SettingsLoader)
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueLoader)
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         # YAML 解析异常的原文可能含个人信息，只显示位置。
         mark = getattr(exc, "problem_mark", None)
         where = f" 第 {mark.line + 1} 行" if mark else ""
         raise ValueError(f"无法读取 {path.name}{where}，请检查路径、编码和 YAML 格式") from None
+
+
+def _read(path: Path) -> dict:
+    data = read_mapping_or_list(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path.name} 顶层应为配置字典")
     for section, values in data.items():
+        if section == "environment":
+            if not isinstance(values, str) or not values:
+                raise ValueError(f"{path.name} 的 environment 需要环境名")
+            continue
+        if section == "environments":
+            _validate_environments(values)
+            continue
         if section not in _FIELDS or not isinstance(values, dict):
             raise ValueError(f"{path.name} 配置分组无效 {section}")
         for key, value in values.items():
@@ -114,19 +148,83 @@ def _read(path: Path) -> dict:
     return data
 
 
-def load_settings(override: str | Path | None = None) -> dict:
+def _validate_environments(entries: dict) -> None:
+    if not isinstance(entries, dict):
+        raise ValueError("environments 需要按环境名分组")
+    for name, entry in entries.items():
+        if not valid_identifier(name):
+            raise ValueError("环境名应由字母、数字、点、下划线或短横线组成")
+        if not isinstance(entry, dict) or entry.keys() - {"base_url", "variables"}:
+            raise ValueError(f"environments.{name} 只支持 base_url 与 variables")
+        variables = entry.get("variables", {})
+        if not isinstance(variables, dict) or any(
+            not isinstance(k, str) or not isinstance(v, (str, int, float, bool))
+            for k, v in variables.items()
+        ):
+            raise ValueError(f"environments.{name}.variables 应为简单键值对")
+        if "base_url" in entry:
+            entry["base_url"] = _base_url(name, entry["base_url"])
+
+
+def _base_url(name: str, url: str) -> str:
+    error = f"environments.{name}.base_url 需要不含凭据、查询和片段的 HTTP(S) 地址"
+    if not isinstance(url, str) or not url.isprintable() or re.search(r"[\\\s?#]", url):
+        raise ValueError(error)
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+            raise ValueError
+        if parts.port == 0:  # 同时触发 urllib 的端口范围检查。
+            raise ValueError
+    except ValueError:
+        raise ValueError(error) from None
+    return url.rstrip("/") + "/"
+
+
+def load_settings(override: str | Path | None = None, *, env: str | None = None) -> dict:
     settings = _read(ROOT / "config.yaml")
     for section, fields in _FIELDS.items():
         for field in fields:
             if field not in settings.get(section, {}):
                 raise ValueError(f"config.yaml 缺少配置项 {section}.{field}")
     path = ROOT / (override or "config.local.yaml")
-    if override or path.exists():
-        for section, values in _read(path).items():
-            settings[section].update(values)
+    overlay = _read(path) if override or path.exists() else {}
+    selected = env if env is not None else overlay.get("environment", settings.get("environment"))
+    settings["environment"] = selected
+    environments = settings.setdefault("environments", {})
+    for name, fields in overlay.get("environments", {}).items():
+        # 原文件可能通过 YAML 锚点复用整组配置或变量。局部覆盖不能改动其他环境。
+        entry = environments.get(name, {})
+        environments[name] = {
+            **entry,
+            **fields,
+            "variables": {**entry.get("variables", {}), **fields.get("variables", {})},
+        }
+    if selected not in environments:
+        raise ValueError(f"未定义该环境，可选环境为 {', '.join(environments)}")
+    for name, entry in environments.items():
+        if not entry.get("base_url"):
+            raise ValueError(f"environments.{name} 缺少 base_url")
+        entry.setdefault("variables", {})
+    for section in _FIELDS:
+        settings[section].update(overlay.get(section, {}))
     return settings
 
 
 def current_settings() -> dict:
     """同一次执行内，包括直接构造的 DriverManager，使用同一份配置快照。"""
     return SETTINGS.get() or load_settings()
+
+
+@dataclass(frozen=True)
+class Environment:
+    name: str
+    base_url: str
+    variables: dict
+
+
+def current_environment() -> Environment:
+    settings = current_settings()
+    name = settings["environment"]
+    entry = settings["environments"][name]
+    return Environment(name, entry["base_url"], entry["variables"].copy())

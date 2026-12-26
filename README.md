@@ -2,7 +2,7 @@
 
 用 **Python + Playwright + Pytest** 实现的 UI 自动化测试框架。示例从百度首页右上角的“登录”进入，切换到用户名登录，生成随机测试邮箱和密码，检查协议，提交一次并读取页面结果。
 
-[多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [多用户测试示例](tests/offline/test_driver_manager.py)
+[多用户、窗口与 BasePage 操作手册](docs/driver-and-pages.md) · [会话管理源码](core/driver.py) · [双用户四窗口 Demo](tests/offline/test_two_users_four_windows.py)
 
 ## Windows 快速演示
 
@@ -19,6 +19,26 @@ cd UI-Automated-Testing
 **随机账号通常会被拒绝。** 演示用例以实际登录成功为通过条件，登录失败会显示页面提示并返回退出码 1。程序使用保留域名 `@example.invalid`，不会使用电脑上已登录的浏览器资料或真实账号。遇到验证码或安全验证就停止，不会反复提交。
 
 如果演讲现场网络不稳定，可以运行 `.\run_demo.cmd offline`。安装依赖后，离线套件用真实浏览器操作本地模拟页面，验证每种业务结果是否识别正确，不向百度发送请求。
+
+## 单独运行双用户四窗口 Demo
+
+在已安装依赖的项目根目录运行以下命令。页面在本地生成，无需登录账号。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/offline/test_two_users_four_windows.py --browser msedge --headed --slowmo 350 -q
+```
+
+用户 A 复用 `default` 会话，用户 B 使用独立会话。两人各有 `main` 和 `detail` 两个窗口。用例从 A 的备注页取得 B 的审批页，处理后继续在 A 的原窗口断言。
+
+```python
+author = NotePage(a.window("main"))
+author.write("申请审批")
+reviewer = author.get_page(ReviewPage, driver="B", window="detail")
+reviewer.approve()
+author.expect_note("申请审批")
+```
+
+`get_page()` 在已有窗口上创建指定类型的页面对象，双方选中的窗口保持不变。打开 `reports/index.html`，可看到审批操作记在 `B/detail`，随后检查备注的操作记在 `default/main`。第三条用例故意混用定位器、访问旧窗口，断言框架会拦截这些操作。详见[参数与窗口选择规则](docs/driver-and-pages.md#用-get_page-绑定已有窗口)。
 
 ## 结果怎么看
 
@@ -77,7 +97,7 @@ python -m pytest
 | 层级 | 代码入口 | 职责 |
 | --- | --- | --- |
 | 测试用例 | [tests/live](tests/live/test_baidu_login.py) | 选用例数据、调用业务流程、记录实际结果、决定通过或失败 |
-| 业务流程 | [BaiduLoginFlow](flows/baidu_login.py) | 组合首页和登录组件的步骤，等待结果，区分业务拒绝和执行异常 |
+| 可复用的业务流程（按需） | [BaiduLoginFlow](flows/baidu_login.py) | 组合首页和登录组件的步骤，等待结果，区分业务拒绝和执行异常 |
 | 页面与组件 | [BaiduHome](pages/baidu_home.py)、[BaiduLoginPanel](components/baidu_login.py) | 处理页面操作、登录模式、协议状态和错误提示 |
 | 基类与定位器 | [BasePage](core/base_page.py)、[locators](locators/) | 从 YAML 构造 Locator，复用 Playwright 自动等待，不缓存旧 DOM 元素 |
 | 数据 | [test_data](test_data/baidu_login.yaml)、[LoginCase](core/login.py) | 每个用例维护独立数据文件，运行时生成账号密码，脱敏后报告 |
@@ -87,10 +107,14 @@ python -m pytest
 | 报告钩子 | [hooks/results.py](hooks/results.py) | 主进程归并各 worker 的准备、执行、清理结果，标出重试后通过的用例 |
 | 回归验证 | [tests/offline](tests/offline/)、[tests/unit](tests/unit/) | 使用本地拦截页面覆盖交互分支，并独立测试数据与报告逻辑 |
 
-### 增加第二个业务流程
+### 新增用例时，什么时候需要 Flow？
+
+默认在测试函数中组合 Page、执行断言。[四窗口示例](tests/offline/test_two_users_four_windows.py)直接写出谁填写、谁审批、最后检查什么。即使跨用户或跨页面，也可以这样写。
+
+当多个用例都要维护同一段交互、等待和异常处理时，再把共享部分提取到 `flows/`。例如 [百度登录](flows/baidu_login.py)统一识别验证码、拒绝、超时等结果，返回 `LoginResult`。同样收到 `rejected`，[离线拒绝测试](tests/offline/test_login_flow.py)检查错误提示和提交次数是否正确，[真实登录用例](tests/live/test_baidu_login.py)则判定登录失败。各自的通过条件留在测试函数中。
 
 1. 在 `locators/` 中维护新页面的元素，可使用角色与名称、文本、占位符或 CSS。动态编号尽量用稳定属性或 ID 后缀。
-2. 在 `pages/` 或 `components/` 下继承 `BasePage`，编写独立页面步骤。用 `flows/` 组合多个步骤，在 `tests/` 里只处理场景和断言。
+2. 在 `pages/` 或 `components/` 下继承 `BasePage`，编写独立页面步骤。在 `tests/` 里调用页面方法或已有的共享流程，断言预期结果。
 3. 为新用例添加独立 YAML。需要登录态时，可在相应测试目录覆盖 `storage_state` fixture，读取本地 `.auth/` 下已授权的状态文件。百度登录演示始终使用空白上下文。
 4. 把用例准备和清理逻辑放在函数级 fixture 中，确保重跑时能从干净状态开始。并行测试写入型业务时，应隔离各 worker 使用的数据。
 

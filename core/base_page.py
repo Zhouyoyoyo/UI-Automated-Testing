@@ -7,19 +7,18 @@ from typing import Self, TypeVar
 
 from playwright.sync_api import Frame, FrameLocator, Locator, Page, Response, expect
 
-from core.action_log import ActionLog
 from core.config import load_yaml
 from core.driver import Driver
 from core.element_actions import ElementActions, Target
 from core.events import PageEvents
-from core.evidence import masked_screenshot
+from core.evidence import ActionLog, masked_screenshot
 
 PageT = TypeVar("PageT", bound="BasePage")
 
 
 class BasePage(ElementActions, PageEvents):
-    # 小页面直接声明定位表，复杂页面给出 YAML 文件名。两种写法共用 find()。
-    locators: str | Mapping[str, str | Mapping[str, str]] | None = None
+    # 可以内联字典或传本功能下的 YAML 路径。字符串名称仍从项目级 locators/ 读取。
+    locators: str | Path | Mapping[str, str | Mapping[str, str]] | None = None
 
     def __init__(self, page: Page | Driver, frame: Frame | FrameLocator | None = None):
         # 只在构造时读取当前窗口。其他用户切换窗口不能改变已创建的 Page Object。
@@ -35,7 +34,9 @@ class BasePage(ElementActions, PageEvents):
                 raise ValueError("iframe 和页面分属不同窗口")
         self.root = frame or self.page.main_frame
         rules = self.locators or {}
-        self.elements = load_yaml(f"locators/{rules}.yaml") if isinstance(rules, str) else rules
+        if isinstance(rules, str):
+            rules = Path(f"locators/{rules}.yaml")
+        self.elements = load_yaml(rules) if isinstance(rules, Path) else rules
         self.log = self.driver.log if self.driver else ActionLog()
         self.window_name = self.driver.name_of(self.page) if self.driver else "standalone"
 

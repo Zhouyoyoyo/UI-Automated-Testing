@@ -6,15 +6,25 @@ from core.config import ROOT, read_mapping_or_list, valid_identifier
 
 
 def load_dataset(
-    name: str, *, expected: type[dict] | type[list] | None = None, root: Path = ROOT
+    name: str,
+    *,
+    expected: type[dict] | type[list] | None = None,
+    root: Path = ROOT,
+    directory: Path | None = None,
 ) -> dict | list[dict]:
-    """单个场景与多行数据共用相同的文件边界、标识和格式检查。"""
+    """默认读 test_data，也可指定项目内的业务目录。两种入口共用格式校验。"""
     if not valid_identifier(name):
-        raise ValueError("需要 test_data 下的文件名，省略 .yaml，不允许路径")
-    directory = root / "test_data"
-    path = directory / f"{name}.yaml"
-    if path.is_symlink() or directory.is_symlink():
-        raise ValueError("测试数据不接受符号链接")
+        raise ValueError("需要数据文件名，省略 .yaml，不允许路径")
+    root = root.absolute()
+    path = root / (directory or "test_data") / f"{name}.yaml"
+    if not path.is_relative_to(root) or ".." in path.parts:
+        raise ValueError("测试数据路径必须位于项目内")
+    # 检查业务目录的每一级，避免经上级符号链接跳出项目。
+    current = root
+    for part in path.relative_to(root).parts:
+        current /= part
+        if current.is_symlink():
+            raise ValueError("测试数据不接受符号链接")
     data = read_mapping_or_list(path)
     if expected is dict and not isinstance(data, dict):
         raise ValueError(f"{path.name} 顶层应为字典")

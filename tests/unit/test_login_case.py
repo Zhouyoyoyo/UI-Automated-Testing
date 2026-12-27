@@ -2,8 +2,8 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from business.baidu import models
-from business.baidu.models import LoginCase, LoginResult, is_baidu_page
+from business.baidu.login import page as login_page
+from business.baidu.login.page import LoginCase, LoginResult, is_baidu_page
 
 
 def test_ephemeral_data_and_redaction():
@@ -60,7 +60,7 @@ def test_login_model_rejects_wrong_fields_without_echoing_input(monkeypatch, cha
         data["private-key"] = "private-value"
     else:
         data["enabled"] = False
-    monkeypatch.setattr(models, "load_dataset", lambda *args, **kwargs: data)
-    with pytest.raises(ValueError, match="baidu_login.yaml 字段") as exc:
+    monkeypatch.setattr(login_page, "load_dataset", lambda *args, **kwargs: data)
+    with pytest.raises(ValueError, match="data.yaml 字段") as exc:
         LoginCase.load()
     assert "private" not in str(exc.value)

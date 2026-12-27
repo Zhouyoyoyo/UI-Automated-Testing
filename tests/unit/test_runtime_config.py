@@ -1,11 +1,9 @@
-import json
 from unittest.mock import Mock
 
 import pytest
 
 import run_demo
 from core import config
-from hooks.results import Results
 
 
 @pytest.fixture
@@ -115,27 +113,3 @@ def test_offline_launcher_never_forces_live_parameters(project, monkeypatch):
     assert launch.call_count == 1
     assert launch.call_args.args[0][2:] == ["pytest", "--browser", "msedge", "-q"]
     opened.assert_not_called()
-
-
-def test_mail_report_is_standalone_and_local_report_keeps_links(tmp_path, monkeypatch):
-    email = {"enabled": True, "when": "on_failure", "to": ["private@example.invalid"]}
-    calls = Mock()
-    monkeypatch.setattr("hooks.results.deliver_report", calls)
-    results = Results(tmp_path, email=email)
-    results.history["failure"] = {
-        1: dict(
-            number=1,
-            phases={"call": "failed"},
-            duration_s=0.1,
-            screenshot="screenshots/one.png",
-            action_log="logs/one.jsonl",
-        )
-    }
-    results.pytest_sessionfinish()
-    calls.assert_called_once()
-    _, data, attached = calls.call_args.args
-    local = (tmp_path / "index.html").read_text(encoding="utf-8")
-    assert data == json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
-    assert "href=" not in attached and "failure" in attached
-    assert "private@example.invalid" not in attached + local + json.dumps(data)
-    assert all(link in local for link in ("summary.json", "logs/one.jsonl", "screenshots/one.png"))

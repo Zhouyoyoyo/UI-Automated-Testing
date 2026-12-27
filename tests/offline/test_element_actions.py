@@ -5,7 +5,6 @@ import re
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from business.baidu.login_panel import BaiduLoginPanel
 from core.base_page import BasePage
 
 
@@ -40,9 +39,13 @@ def test_inline_locators_follow_frame_and_hide_values(ui):
     assert "private-" not in str(unknown.value) + str(invalid.value) + ui.log.jsonl()
 
 
-def test_edit_with_yaml_and_locator(page):
+def test_edit_with_yaml_and_locator(page, tmp_path):
+    class Editor(BasePage):
+        locators = tmp_path / "locators.yaml"
+
+    Editor.locators.write_text("username: 'input[name=userName]'", encoding="utf-8")
     page.set_content('<input name="userName" onblur="this.dataset.done=1">')
-    ui = BaiduLoginPanel(page)
+    ui = Editor(page)
     field = page.locator("input")
     ui.focus("username")
     assert field.evaluate("el => document.activeElement === el")
@@ -54,6 +57,32 @@ def test_edit_with_yaml_and_locator(page):
     assert ui.value("username") == "ab"
     ui.blur(field)
     assert ui.attribute(field, "data-done") == "1"
+
+
+def test_locator_files_are_isolated_by_feature(page, tmp_path, monkeypatch):
+    from core import config
+
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    page.set_content("<button>提交</button><button>批准</button>")
+    for directory, button in [("orders", "提交"), ("reviews", "批准"), ("locators", "提交")]:
+        folder = tmp_path / directory
+        folder.mkdir()
+        (folder / "locators.yaml").write_text(
+            f"save: {{role: button, name: {button}}}", encoding="utf-8"
+        )
+
+    class Order(BasePage):
+        locators = tmp_path / "orders" / "locators.yaml"
+
+    class Review(BasePage):
+        locators = tmp_path / "reviews" / "locators.yaml"
+
+    class Shared(BasePage):
+        locators = "locators"
+
+    Order(page).expect_text("save", "提交")
+    Review(page).expect_text("save", "批准")
+    Shared(page).expect_text("save", "提交")
 
 
 def test_check_select_upload_and_disabled_state(page, ui):

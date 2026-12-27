@@ -1,10 +1,8 @@
-"""所有场景都从首页开始，经过与真实用例相同的 页面对象与登录函数。"""
+"""所有场景都从首页开始，经过与真实用例相同的页面对象与登录函数。"""
 
 import pytest
 
-from business.baidu.home import BaiduHome
-from business.baidu.login import login
-from business.baidu.login_panel import BaiduLoginPanel
+from business.baidu.login.page import BaiduHome, BaiduLoginPanel, LoginCase, login
 
 
 @pytest.mark.parametrize("control", ['<a href="#">登录</a>', "<button>登录</button>"])
@@ -151,19 +149,12 @@ def test_challenge_appears_while_reading_error(page, baidu_stub, monkeypatch):
     assert len(submissions) == 1
 
 
-def test_legacy_flow_keeps_its_original_window(driver, page, baidu_stub):
-    """旧入口保留原窗口绑定，与新入口共用同一份业务实现。"""
-    from components.baidu_login import BaiduLoginPanel as LegacyPanel
-    from core.login import LoginCase as LegacyCase
-    from flows.baidu_login import BaiduLoginFlow
-    from pages.baidu_home import BaiduHome as LegacyHome
-
+def test_home_keeps_its_original_window(driver, page, baidu_stub):
+    """页面对象构造后固定实际窗口，后续切换不改变原操作目标。"""
     submissions = baidu_stub(outcome="success")
-    flow = BaiduLoginFlow(driver)
+    home = BaiduHome(driver)
     other = driver.new_tab("other")
-    assert LegacyPanel is BaiduLoginPanel and LegacyHome is BaiduHome
-    assert flow.home.page is flow.page is page
-
-    result = flow.run(LegacyCase.load(), timeout_ms=2500)
+    assert home.page is page
+    result = login(home, LoginCase.load(), timeout_ms=2500)
     assert result.succeeded and len(submissions) == 1
     assert driver.page is other and other.url == "about:blank"

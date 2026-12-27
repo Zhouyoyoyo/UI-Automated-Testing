@@ -13,7 +13,7 @@ from core.config import (
 )
 from report.mail import validate_email
 
-pytest_plugins = ["fixtures.browser", "hooks.cases", "hooks.retry", "hooks.results"]
+pytest_plugins = ["hooks.browser", "hooks.cases", "hooks.retry", "hooks.results"]
 
 
 def pytest_addoption(parser):

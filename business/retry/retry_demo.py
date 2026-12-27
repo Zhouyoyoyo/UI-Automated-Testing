@@ -1,4 +1,4 @@
-"""显式执行 python -m pytest examples/retry_demo.py --ui-config=examples/retry.yaml。
+"""显式执行 python -m pytest business/retry/retry_demo.py --ui-config=business/retry/retry.yaml。
 
 故意注入临时故障，便于在报告中查看每次尝试。日常回归不收集这个文件。
 """

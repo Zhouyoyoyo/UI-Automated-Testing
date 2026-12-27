@@ -5,7 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hooks.mail import deliver_report, validate_email
+from hooks.results import Results
+from report.mail import deliver_report, validate_email
 
 
 @pytest.fixture
@@ -93,7 +94,7 @@ def test_skip_mail_without_credentials_or_connection(
     settings.update(overrides)
     monkeypatch.delenv("TEST_MAIL_PASSWORD")
     validate_email(settings)
-    deliver_report(settings, summary(status), "")
+    deliver_report(settings, summary(status))
     smtplib.SMTP.assert_not_called()
     smtplib.SMTP_SSL.assert_not_called()
     assert not caplog.records
@@ -102,7 +103,7 @@ def test_skip_mail_without_credentials_or_connection(
 def test_ssl_report_deduplicates_to_and_cc_and_attaches_current_results(settings, smtp):
     data = summary("passed")
     validate_email(settings)
-    deliver_report(settings, data, "<html>本轮报告</html>")
+    deliver_report(settings, data)
     smtplib.SMTP.assert_not_called()
     smtplib.SMTP_SSL.assert_called_once()
     args, kwargs = smtplib.SMTP_SSL.call_args
@@ -117,7 +118,7 @@ def test_ssl_report_deduplicates_to_and_cc_and_attaches_current_results(settings
     assert message["Cc"] == "lead@example.invalid"
     assert "回归结果" in message["Subject"] and "通过 1 条" in message.get_body().get_content()
     html, raw = message.iter_attachments()
-    assert html.get_filename() == "index.html" and "本轮报告" in html.get_content()
+    assert html.get_filename() == "index.html" and "test_审批" in html.get_content()
     assert raw.get_filename() == "summary.json" and json.loads(raw.get_content()) == data
     assert "fake-password" not in message.as_string()
 
@@ -125,7 +126,7 @@ def test_ssl_report_deduplicates_to_and_cc_and_attaches_current_results(settings
 def test_starttls_failure_report_and_partial_refusal(settings, smtp, caplog):
     settings.update(security="starttls", port=587, when="on_failure", cc=[])
     smtp.send_message.return_value = {"private@example.invalid": (550, b"private response")}
-    deliver_report(settings, summary("failed"), "failed")
+    deliver_report(settings, summary("failed"))
     smtplib.SMTP_SSL.assert_not_called()
     smtplib.SMTP.assert_called_once_with(settings["host"], 587, timeout=12)
     assert [call[0] for call in smtp.method_calls] == ["starttls", "login", "send_message"]
@@ -136,7 +137,10 @@ def test_starttls_failure_report_and_partial_refusal(settings, smtp, caplog):
 
 def test_missing_secret_skips_connection(settings, smtp, caplog, monkeypatch):
     monkeypatch.delenv("TEST_MAIL_PASSWORD")
-    deliver_report(settings, summary("failed"), "")
+    render = MagicMock()
+    monkeypatch.setattr("report.mail.render_html", render)
+    deliver_report(settings, summary("failed"))
+    render.assert_not_called()
     smtplib.SMTP_SSL.assert_not_called()
     assert "TEST_MAIL_PASSWORD" in caplog.text and "fake-user" not in caplog.text
 
@@ -144,7 +148,7 @@ def test_missing_secret_skips_connection(settings, smtp, caplog, monkeypatch):
 def test_tls_upgrade_failure_never_sends_login_or_message(settings, smtp, caplog):
     settings.update(security="starttls", port=587)
     smtp.starttls.side_effect = smtplib.SMTPNotSupportedError("private response")
-    deliver_report(settings, summary("passed"), "")
+    deliver_report(settings, summary("passed"))
     smtp.login.assert_not_called()
     smtp.send_message.assert_not_called()
     assert "SMTPNotSupportedError" in caplog.text and "private" not in caplog.text
@@ -154,29 +158,66 @@ def test_unauthenticated_relay_failure_is_sanitized(settings, smtp, caplog):
     settings.update(username_env="", password_env="")
     validate_email(settings)
     smtp.send_message.side_effect = smtplib.SMTPException("private response")
-    deliver_report(settings, summary("passed"), "")
+    deliver_report(settings, summary("passed"))
     smtp.login.assert_not_called()
     assert "SMTPException" in caplog.text and "private" not in caplog.text
 
 
-def test_attachment_rendered_only_once_after_mail_policy_passes(settings, monkeypatch):
+def test_attachment_rendered_only_once_after_mail_policy_passes(settings, smtp, monkeypatch):
     from report import mail
 
     policy = MagicMock(wraps=mail.should_send)
     render = MagicMock(return_value="<html>本轮</html>")
-    sender = MagicMock()
     monkeypatch.setattr(mail, "should_send", policy)
     monkeypatch.setattr(mail, "render_html", render)
     settings["when"] = "on_failure"
     passed, failed = summary("passed"), summary("failed")
 
-    deliver_report(settings, passed, sender=sender)
+    deliver_report(settings, passed)
     policy.assert_called_once_with(settings, passed)
     render.assert_not_called()
-    sender.assert_not_called()
+    smtp.send_message.assert_not_called()
 
     policy.reset_mock()
-    deliver_report(settings, failed, sender=sender)
+    deliver_report(settings, failed)
     policy.assert_called_once_with(settings, failed)
     render.assert_called_once_with(failed, standalone=True)
-    sender.assert_called_once_with(settings, failed, "<html>本轮</html>")
+    smtp.send_message.assert_called_once()
+
+
+def test_attachment_error_keeps_local_results(tmp_path, settings, smtp, monkeypatch, caplog):
+    # 仅邮件附件渲染出错，主进程仍应保留本地报告和原退出状态。
+    broken = MagicMock(side_effect=ValueError("private message"))
+    monkeypatch.setattr("report.mail.render_html", broken)
+    results = Results(tmp_path, email=settings)
+    results.history["passed"] = {1: dict(number=1, phases={"call": "passed"}, duration_s=0.1)}
+    results.pytest_sessionfinish()
+    assert (tmp_path / "index.html").is_file()
+    data = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert data["counts"]["passed"] == 1
+    assert "ValueError" in caplog.text and "private message" not in caplog.text
+    smtplib.SMTP_SSL.assert_not_called()
+
+
+def test_mail_report_is_standalone_and_local_report_keeps_links(tmp_path, settings, smtp):
+    settings.update(when="on_failure", to=["private@example.invalid"])
+    results = Results(tmp_path, email=settings)
+    results.history["failure"] = {
+        1: dict(
+            number=1,
+            phases={"call": "failed"},
+            duration_s=0.1,
+            screenshot="screenshots/one.png",
+            action_log="logs/one.jsonl",
+        )
+    }
+    results.pytest_sessionfinish()
+    smtp.send_message.assert_called_once()
+    html, raw = smtp.send_message.call_args.args[0].iter_attachments()
+    local = (tmp_path / "index.html").read_text(encoding="utf-8")
+    data = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert data == json.loads(raw.get_content())
+    attached = html.get_content()
+    assert "href=" not in attached and "failure" in attached
+    assert "private@example.invalid" not in attached + local + json.dumps(data)
+    assert all(link in local for link in ("summary.json", "logs/one.jsonl", "screenshots/one.png"))

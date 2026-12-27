@@ -11,10 +11,8 @@ import allure
 import pytest
 
 from core.config import FAILURE_CATEGORIES, REPORTS, current_settings, valid_identifier
-from report.compat import LEGACY_TEXT, export_attempt
-from report.mail import deliver_report as notify
-from report.mail import send_mail as deliver_report
-from report.render import LABELS, render_html
+from report.mail import deliver_report
+from report.render import LABELS, LEGACY_TEXT, normalize_attempt, render_html
 
 TEXT_FIELDS = {"business_status", "business_message", *LEGACY_TEXT}
 FIELDS = {*TEXT_FIELDS, "screenshot", "screenshots", "actions", "action_log"}
@@ -184,7 +182,8 @@ class Results:
         cases = []
         for nodeid, runs in sorted(self.history.items()):
             attempts = []
-            for _, run in sorted(runs.items()):
+            for index, number in enumerate(sorted(runs), start=1):
+                run = runs[number]
                 # teardown 通过不能覆盖 call 失败，teardown 自身失败也要计入。
                 outcomes = set(run["phases"].values())
                 if outcomes & {"failed", "rerun"}:
@@ -193,16 +192,15 @@ class Results:
                     status = "skipped"
                 else:
                     status = "passed" if run["phases"].get("call") == "passed" else "failed"
-                attempt = export_attempt(run, live=self.live)
+                attempt = normalize_attempt(run, live=self.live)
                 attempt.update(duration_s=round(run["duration_s"], 4), status=status)
+                # 被命令行等条件拦下时没有下一次尝试，不能报告“已重跑”。
+                if "failures" in attempt:
+                    attempt["retried"] = index < len(runs)
                 attempts.append(attempt)
             final = attempts[-1]["status"]
             if final == "passed" and any(a["status"] == "failed" for a in attempts[:-1]):
                 final = "flaky"
-            # 根据实际产生的下一次尝试标记重跑，避免被 CLI 过滤后仍报告“已重跑”。
-            for index, attempt in enumerate(attempts):
-                if "failures" in attempt:
-                    attempt["retried"] = index + 1 < len(attempts)
             case = {"nodeid": nodeid, "status": final, "attempts": attempts}
             if nodeid in self.case_ids:
                 case["case_id"] = self.case_ids[nodeid]
@@ -223,4 +221,4 @@ class Results:
         (self.directory / "index.html").write_text(render_html(data), encoding="utf-8")
         # 只有主进程注册了 Results，所有尝试汇总完毕后才发一封。
         if self.email:
-            notify(self.email, data, sender=deliver_report)
+            deliver_report(self.email, data)

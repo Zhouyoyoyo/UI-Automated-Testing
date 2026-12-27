@@ -6,7 +6,8 @@ from unittest.mock import Mock
 import allure
 import pytest
 
-from hooks.results import BusinessReport, Results, pytest_runtest_setup, render_html
+from hooks.results import BusinessReport, Results, pytest_runtest_setup
+from report.render import render_html
 
 
 def report(when, outcome="passed", nodeid="test_demo", rerun=0, **props):

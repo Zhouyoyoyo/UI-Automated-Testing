@@ -3,7 +3,7 @@
 import pytest
 
 
-@pytest.mark.cases("notes")
+@pytest.mark.cases
 def test_save_note(ui, case):
     ui.page.set_content("""
         <label>备注<input></label>

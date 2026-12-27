@@ -30,11 +30,16 @@ def valid_identifier(value: object) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value))
 
 
+def load_yaml(relative_path: str | Path) -> dict:
+    return _read_locators((ROOT / relative_path).resolve())
+
+
 @cache
-def load_yaml(relative_path: str) -> dict:
-    data = read_mapping_or_list(ROOT / relative_path)
+def _read_locators(path: Path) -> dict:
+    # 同名定位表可分属不同业务目录，按完整路径缓存。
+    data = read_mapping_or_list(path)
     if not isinstance(data, dict):
-        raise ValueError(f"{relative_path} 顶层应为字典")
+        raise ValueError(f"{path.name} 顶层应为字典")
     return data
 
 

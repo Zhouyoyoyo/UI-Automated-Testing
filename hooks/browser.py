@@ -9,11 +9,10 @@ import allure
 import pytest
 from playwright.sync_api import Browser, Error, Page, sync_playwright
 
-from core.action_log import ActionLog
 from core.base_page import BasePage
 from core.config import REPORTS, current_environment, current_settings
 from core.driver import Driver, DriverManager
-from core.evidence import masked_screenshot
+from core.evidence import ActionLog, masked_screenshot
 
 
 def _artifact_path(folder: str, suffix: str) -> Path:
@@ -86,7 +85,7 @@ def driver(drivers: DriverManager) -> Driver:
 
 @pytest.fixture
 def page(driver: Driver) -> Page:
-    """兼容原有用例，返回默认用户的主窗口。"""
+    """返回默认用户的主窗口，无论会话此时选中哪个标签。"""
     return driver.window("main")
 
 

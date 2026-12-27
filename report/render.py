@@ -1,4 +1,4 @@
-"""由汇总数据渲染本地报告或无需本地附件的邮件视图。"""
+"""统一报告字段，渲染本地或独立邮件视图。"""
 
 from datetime import datetime
 from html import escape
@@ -7,9 +7,25 @@ from string import Template
 from urllib.parse import quote
 
 from core.config import FAILURE_CATEGORIES
-from report.compat import normalize_attempt
 
 LABELS = {"passed": "通过", "flaky": "重试通过", "failed": "失败", "skipped": "跳过"}
+
+LEGACY_TEXT = {"login_status": "business_status", "login_message": "business_message"}
+
+
+def normalize_attempt(attempt: dict, *, live: bool = False) -> dict:
+    """导出汇总或重读历史 JSON 时统一字段，保持原始记录不变。"""
+    result = attempt.copy()
+    for old, key in LEGACY_TEXT.items():
+        if old in attempt:
+            result.setdefault(key, attempt[old])
+        if live and key in result:
+            result[old] = result[key]
+    if images := result.get("screenshots"):
+        result["screenshot"] = images[0]["path"]
+    elif path := result.get("screenshot"):
+        result["screenshots"] = [{"path": path}]
+    return result
 
 
 def _actions_html(attempt: dict) -> str:
@@ -55,9 +71,9 @@ def _attempt_html(attempt: dict, *, standalone: bool) -> str:
         decision = "已重跑" if attempt["retried"] else "未重跑"
         info = f"{kinds} · {decision}" + (f"\n{info}" if info else "")
     links = []
-    if not standalone and (log := attempt.get("action_log")):
-        links.append(f'<a href="{quote(log)}" download>下载 JSONL 日志</a>')
     if not standalone:
+        if log := attempt.get("action_log"):
+            links.append(f'<a href="{quote(log)}" download>下载 JSONL 日志</a>')
         for shot in attempt.get("screenshots", []):
             label = " / ".join(filter(None, (shot.get("driver"), shot.get("window"))))
             text = f"截图 · {label}" if label else "查看失败截图"

@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -75,6 +76,23 @@ def test_dataset_rejects_symlinks(tmp_path, directory):
         pytest.skip("当前文件系统或账户不支持创建符号链接")
     with pytest.raises(ValueError, match="符号链接"):
         load_dataset("demo", root=tmp_path)
+
+
+def test_dataset_stays_inside_project(tmp_path):
+    for directory in (tmp_path.parent, Path("notes/../other")):
+        with pytest.raises(ValueError, match="项目内"):
+            load_dataset("data", directory=directory, root=tmp_path)
+
+
+def test_dataset_rejects_linked_parent(tmp_path):
+    (tmp_path / "original/notes").mkdir(parents=True)
+    (tmp_path / "original/notes/data.yaml").write_text("id: valid", encoding="utf-8")
+    try:
+        (tmp_path / "link").symlink_to(tmp_path / "original", target_is_directory=True)
+    except (NotImplementedError, OSError):
+        pytest.skip("当前文件系统或账户不支持创建符号链接")
+    with pytest.raises(ValueError, match="符号链接"):
+        load_dataset("data", directory=tmp_path / "link/notes", root=tmp_path)
 
 
 def test_marker_requires_one_dataset_and_case_fixture():

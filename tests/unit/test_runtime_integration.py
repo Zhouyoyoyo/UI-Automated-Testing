@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def run_suite(tmp_path):
     for name in ("config.yaml", "pyproject.toml", "conftest.py"):
         shutil.copyfile(ROOT / name, tmp_path / name)
-    for name in ("core", "fixtures", "hooks", "report"):
+    for name in ("core", "hooks", "report"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
 
     # 主进程和所有 worker 都替换 SMTP。若 worker 重复投递也会留下记录。
@@ -281,3 +281,35 @@ def test_filtered():
     assert cases["first"]["attempts"][0]["failures"] == {"call": "assertion"}
     assert "执行阶段断言失败 · 已重跑" in html and "执行阶段操作超时 · 未重跑" in html
     assert len(cases[None]["attempts"]) == 1
+
+
+def test_local_datasets_with_same_ids_survive_parallel_retries(run_suite, tmp_path):
+    # 每个 worker 都会收集两个目录。文件名和行 ID 相同，值必须来自当前目录。
+    for feature in ("order", "note"):
+        folder = tmp_path / feature
+        folder.mkdir()
+        (folder / "data.yaml").write_text(
+            f"- {{id: active, values: [{feature}]}}\n- {{id: later, enabled: false}}",
+            encoding="utf-8",
+        )
+        (folder / "test_same.py").write_text(
+            """
+import pytest
+
+@pytest.mark.cases
+def test_row(case, request):
+    assert case["values"].pop() == request.node.path.parent.name
+    if request.node.execution_count == 1:
+        raise TimeoutError("重试需要新的嵌套数据")
+""",
+            encoding="utf-8",
+        )
+
+    run_suite("", "order", "note", "--no-email")
+    data = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
+    assert data["runtime"]["workers"] == 2
+    assert data["counts"]["flaky"] == data["counts"]["skipped"] == 2
+    assert {(case["case_id"], case["status"]) for case in data["cases"]} == {
+        ("active", "flaky"),
+        ("later", "skipped"),
+    }

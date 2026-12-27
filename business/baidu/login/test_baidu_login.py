@@ -2,8 +2,7 @@ import allure
 import pytest
 from playwright.sync_api import Page
 
-from business.baidu.login import login
-from business.baidu.models import LoginCase
+from business.baidu.login.page import LoginCase, login
 
 
 @pytest.mark.live

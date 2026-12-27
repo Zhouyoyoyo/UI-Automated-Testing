@@ -53,7 +53,7 @@ def should_send(settings: dict, summary: dict) -> bool:
     )
 
 
-def _message(settings: dict, summary: dict, html: str) -> EmailMessage:
+def _message(settings: dict, summary: dict) -> EmailMessage:
     counts = summary["counts"]
     message = EmailMessage()
     message["From"] = settings["sender"]
@@ -75,7 +75,9 @@ def _message(settings: dict, summary: dict, html: str) -> EmailMessage:
         f"失败 {counts['failed']} 条，跳过 {counts['skipped']} 条。\n"
         "附件包含本轮 HTML 报告和 JSON 汇总。截图、独立日志文件和 Trace 保留在执行环境。"
     )
-    message.add_attachment(html, subtype="html", filename="index.html")
+    message.add_attachment(
+        render_html(summary, standalone=True), subtype="html", filename="index.html"
+    )
     message.add_attachment(
         json.dumps(summary, ensure_ascii=False, indent=2).encode("utf-8"),
         maintype="application",
@@ -85,8 +87,10 @@ def _message(settings: dict, summary: dict, html: str) -> EmailMessage:
     return message
 
 
-def send_mail(settings: dict, summary: dict, html: str) -> None:
-    """投递一封已按策略准备好的邮件。"""
+def deliver_report(settings: dict, summary: dict) -> None:
+    """先检查投递策略与凭据，再生成独立附件。邮件异常不影响本地结果。"""
+    if not should_send(settings, summary):
+        return
     try:
         credentials = []
         if settings["username_env"]:
@@ -96,7 +100,7 @@ def send_mail(settings: dict, summary: dict, html: str) -> None:
                     logging.warning("未发送报告邮件，缺少环境变量 %s", settings[key])
                     return
                 credentials.append(value)
-        message = _message(settings, summary, html)
+        message = _message(settings, summary)
         context = ssl.create_default_context()
         host, port, timeout = settings["host"], settings["port"], settings["timeout_s"]
         use_ssl = settings["security"] == "ssl"
@@ -117,13 +121,3 @@ def send_mail(settings: dict, summary: dict, html: str) -> None:
     except Exception as exc:
         # 服务器异常可能带有收件人、认证响应等信息，不能打印原文或覆盖测试退出码。
         logging.warning("报告邮件发送失败（%s），本地报告已保留", type(exc).__name__)
-
-
-def deliver_report(
-    settings: dict, summary: dict, html: str | None = None, *, sender=send_mail
-) -> None:
-    """统一判断发信策略，只有需要发送时才构建独立 HTML。兼容旧版调用传入成品 HTML。"""
-    if should_send(settings, summary):
-        sender(
-            settings, summary, html if html is not None else render_html(summary, standalone=True)
-        )

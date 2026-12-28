@@ -11,9 +11,14 @@ from core.config import (
     load_settings,
     resolve_browser,
 )
-from report.mail import validate_email
+from core.report.mail import validate_email
 
-pytest_plugins = ["hooks.browser", "hooks.cases", "hooks.retry", "hooks.results"]
+pytest_plugins = [
+    "core.hooks.browser",
+    "core.hooks.cases",
+    "core.hooks.retry",
+    "core.hooks.results",
+]
 
 
 def pytest_addoption(parser):

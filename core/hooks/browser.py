@@ -11,8 +11,8 @@ from playwright.sync_api import Browser, Error, Page, sync_playwright
 
 from core.base_page import BasePage
 from core.config import REPORTS, current_environment, current_settings
-from core.driver import Driver, DriverManager
-from core.evidence import ActionLog, masked_screenshot
+from core.driver_manager import Driver, DriverManager
+from core.logger import ActionLog, masked_screenshot
 
 
 def _artifact_path(folder: str, suffix: str) -> Path:

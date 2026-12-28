@@ -1,8 +1,10 @@
 """全部场景使用本地 DOM，覆盖页面对象的元素操作和失败脱敏。"""
 
+import json
 import re
 
 import pytest
+from playwright.sync_api import Error, Locator
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from core.base_page import BasePage
@@ -167,3 +169,124 @@ def test_sensitive_failures_hide_input_and_assertion_values(page, ui, caplog):
     for value in (secret, "expected-private-value"):
         assert value not in str(mismatch.value)
         assert value not in caplog.text
+
+
+def test_login_assertions_log_expected_actual_and_binding(ui, caplog):
+    class Login(BasePage):
+        locators = {"error": "[role=alert]", "submit": "button", "username": "input"}
+
+    form = ui.get_page(Login)
+    form.page.set_content("""
+        <title>测试环境登录</title><input><button disabled>登录</button><p role="alert"></p>
+        <script>setTimeout(() => document.querySelector('p').textContent = '账号或密码错误', 40)</script>
+    """)
+    form.expect_title("测试环境登录")
+    form.expect_disabled("submit")
+    form.expect_editable("username")
+    assert form.is_editable("username")
+    form.expect_exists("error")
+    form.expect_contains_text("error", "密码错误")
+    form.expect_text_regex("error", "^账号.*错误$")
+    form.expect_text("error", "账号或密码错误")
+    with pytest.raises(AssertionError, match="预期 请输入密码，实际 账号或密码错误"):
+        form.expect_text("error", "请输入密码", timeout=100)
+
+    rows = [json.loads(line) for line in form.log.jsonl().splitlines() if '"expected"' in line]
+    assert [r["expected"] for r in rows] == [
+        "测试环境登录",
+        "False",
+        "True",
+        "> 0",
+        "密码错误",
+        "/^账号.*错误$/",
+        "账号或密码错误",
+        "请输入密码",
+    ]
+    failed = rows[-1]
+    assert (failed["driver"], failed["window"], failed["owner"]) == ("default", "main", "Login")
+    assert (failed["action"], failed["target"]) == ("断言文本", "error")
+    assert failed["actual"] == "账号或密码错误"
+    assert failed["duration_ms"] >= 0 and failed["status"] == "failed"
+    assert failed["error"] == "AssertionError"
+    assert "预期 请输入密码 · 实际 账号或密码错误" in caplog.text
+
+
+def test_presence_is_independent_of_visibility_and_frame_scripts_are_scoped(ui, page):
+    page.set_content("""<input><iframe srcdoc="<input hidden><input readonly>"></iframe>""")
+    inner = ui.in_frame(page.locator("iframe"))
+    fields = inner.root.locator("input")
+    inner.expect_exists(fields)
+    inner.expect_hidden(fields.first)
+    inner.expect_editable(fields.last, False)
+    inner.expect_attribute(fields.last, "readonly")
+    assert inner.is_exists(fields.first) and inner.get_count(fields) == 2
+    assert inner.execute_js("() => document.querySelectorAll('input').length") == 2
+    inner.execute_js("selector => document.querySelector(selector).remove()", "[hidden]")
+    inner.expect_not_exists(inner.root.locator("[hidden]"))
+    assert not inner.exists(inner.root.locator("[hidden]"))
+    assert ui.get_count(page.locator("input")) == 1
+
+
+def test_snapshot_errors_never_change_assertion_result(ui, page, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("快照里不应泄露的内容")
+
+    page.set_content("<p>请输入账号</p>")
+    monkeypatch.setattr(Locator, "evaluate_all", broken)
+    ui.expect_text(page.locator("p"), "请输入账号")
+    assert ui.log.records[-1]["actual"] == "快照不可用"
+    with pytest.raises(AssertionError, match="快照不可用"):
+        ui.expect_text(page.locator("p"), "请输入密码", timeout=100)
+    assert "快照里不应泄露的内容" not in ui.log.jsonl()
+
+
+def test_assertions_hide_private_text_form_values_attributes_and_urls(ui, page, caplog):
+    page.set_content("""
+        <title>个人主页甲</title><input value=随意输入><textarea>表单明文</textarea>
+        <p data-key=凭据甲>显示名称甲</p><em>demo@example.invalid</em><b>13812345678</b>
+        <strong>token=abcd</strong><i data-sensitive>测试代号</i>
+    """)
+    ui.expect_title("个人主页甲", sensitive=True)
+    ui.expect_text(page.locator("p"), "显示名称甲", sensitive=True)
+    ui.expect_text(page.locator("textarea"), "表单明文")
+    ui.expect_value(page.locator("input"), "随意输入", sensitive=False)
+    ui.expect_attribute(page.locator("p"), "data-key", "凭据甲", sensitive=False)
+    for tag in ("em", "b", "strong", "i"):
+        ui.expect_text(page.locator(tag), page.locator(tag).inner_text())
+    with pytest.raises(AssertionError) as url:
+        ui.expect_url("https://example.invalid/?access=凭据乙", sensitive=False, timeout=100)
+    with pytest.raises(AssertionError) as text:
+        ui.expect_contains_text(page.locator("p"), "显示名称乙", sensitive=True, timeout=100)
+    with pytest.raises(AssertionError) as attr:
+        ui.expect_attribute(page.locator("p"), "data-key", "凭据丙", timeout=100)
+    with pytest.raises(Error) as script:
+        ui.execute_js("v => { throw Error(v) }", "脚本参数甲")
+    with pytest.raises(PlaywrightTimeout) as locator:
+        ui.click(page.get_by_text("未找到的敏感名称"), timeout=100)
+    rows = [r for r in ui.log.records if "expected" in r]
+    assert len(rows) == 12 and all(r["expected"] == r["actual"] == "已隐藏" for r in rows)
+    errors = " ".join(str(exc.value) for exc in (url, text, attr, script, locator))
+    for value in (
+        "个人主页甲",
+        "显示名称",
+        "随意输入",
+        "表单明文",
+        "凭据",
+        "demo@example.invalid",
+        "13812345678",
+        "abcd",
+        "测试代号",
+        "脚本参数甲",
+        "未找到的敏感名称",
+    ):
+        assert value not in errors + caplog.text + ui.log.jsonl()
+
+
+def test_navigation_error_preserves_retry_category_but_strips_the_url(ui, page):
+    from core.hooks.retry import classify
+
+    page.route("**/*", lambda route: route.abort("connectionrefused"))
+    with pytest.raises(Error) as error:
+        ui.goto("https://example.invalid/?token=do-not-log")
+    assert classify(error.value) == "network"
+    assert "do-not-log" not in str(error.value) + ui.log.jsonl()

@@ -10,7 +10,7 @@ from math import isfinite
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
+from core.file_reader import FileReader
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "reports"
@@ -78,6 +78,7 @@ _FIELDS = {
         "viewport_height": _positive,
         "timeout_ms": _positive,
         "navigation_timeout_ms": _positive,
+        "result_timeout_ms": _positive,
     },
     "execution": {
         "workers": lambda v: v == "auto" or _nonnegative(v),
@@ -103,24 +104,9 @@ _FIELDS = {
 }
 
 
-class _UniqueLoader(yaml.SafeLoader):
-    """拒绝同一分组或字段写两次，防止后一个值悄悄覆盖前一个。"""
-
-    def construct_mapping(self, node, deep=False):
-        mapping = super().construct_mapping(node, deep=deep)
-        if len(mapping) != len(node.value):
-            raise ValueError("存在重复的 YAML 键")
-        return mapping
-
-
 def read_mapping_or_list(path: Path) -> object:
-    try:
-        return yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueLoader)
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        # YAML 解析异常的原文可能含个人信息，只显示位置。
-        mark = getattr(exc, "problem_mark", None)
-        where = f" 第 {mark.line + 1} 行" if mark else ""
-        raise ValueError(f"无法读取 {path.name}{where}，请检查路径、编码和 YAML 格式") from None
+    """保留原有 YAML 读取入口，解析规则由 FileReader 统一维护。"""
+    return FileReader.read_yaml(path)
 
 
 def _read(path: Path) -> dict:

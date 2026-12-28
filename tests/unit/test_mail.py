@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hooks.results import Results
-from report.mail import deliver_report, validate_email
+from core.hooks.results import Results
+from core.report.mail import deliver_report, validate_email
 
 
 @pytest.fixture
@@ -138,7 +138,7 @@ def test_starttls_failure_report_and_partial_refusal(settings, smtp, caplog):
 def test_missing_secret_skips_connection(settings, smtp, caplog, monkeypatch):
     monkeypatch.delenv("TEST_MAIL_PASSWORD")
     render = MagicMock()
-    monkeypatch.setattr("report.mail.render_html", render)
+    monkeypatch.setattr("core.report.mail.render_html", render)
     deliver_report(settings, summary("failed"))
     render.assert_not_called()
     smtplib.SMTP_SSL.assert_not_called()
@@ -164,7 +164,7 @@ def test_unauthenticated_relay_failure_is_sanitized(settings, smtp, caplog):
 
 
 def test_attachment_rendered_only_once_after_mail_policy_passes(settings, smtp, monkeypatch):
-    from report import mail
+    from core.report import mail
 
     policy = MagicMock(wraps=mail.should_send)
     render = MagicMock(return_value="<html>本轮</html>")
@@ -188,7 +188,7 @@ def test_attachment_rendered_only_once_after_mail_policy_passes(settings, smtp, 
 def test_attachment_error_keeps_local_results(tmp_path, settings, smtp, monkeypatch, caplog):
     # 仅邮件附件渲染出错，主进程仍应保留本地报告和原退出状态。
     broken = MagicMock(side_effect=ValueError("private message"))
-    monkeypatch.setattr("report.mail.render_html", broken)
+    monkeypatch.setattr("core.report.mail.render_html", broken)
     results = Results(tmp_path, email=settings)
     results.history["passed"] = {1: dict(number=1, phases={"call": "passed"}, duration_s=0.1)}
     results.pytest_sessionfinish()

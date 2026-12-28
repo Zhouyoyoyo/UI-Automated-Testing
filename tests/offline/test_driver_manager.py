@@ -7,7 +7,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from core.base_page import BasePage
 from core.config import current_settings
-from core.driver import DriverManager
+from core.driver_manager import DriverManager
 
 SITE = "https://demo.example.invalid/"
 

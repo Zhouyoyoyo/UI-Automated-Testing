@@ -8,7 +8,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
-from report.render import render_html
+from core.report.render import render_html
 
 # 每项只接受一个裸邮箱地址，禁止显示名、拼接多个地址或插入额外邮件头。
 _ATOM = r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"

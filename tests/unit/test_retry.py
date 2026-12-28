@@ -4,7 +4,7 @@ import pytest
 from playwright.sync_api import Error
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from hooks.retry import classify
+from core.hooks.retry import classify
 
 
 @pytest.mark.parametrize(

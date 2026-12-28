@@ -23,6 +23,7 @@ browser:
   viewport_height: 920
   timeout_ms: 10000      # Playwright 默认操作超时
   navigation_timeout_ms: 20000
+  result_timeout_ms: 12000  # 提交后等待页面给出业务结果的总时限
 
 execution:
   workers: 0             # 0 为串行，正整数为 worker 数，auto 交给 xdist

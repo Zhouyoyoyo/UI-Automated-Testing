@@ -38,11 +38,17 @@ def _actions_html(attempt: dict) -> str:
         status = action["status"]
         failed += status == "failed"
         error = f"<em>{escape(action['error'])}</em>" if action["error"] else ""
+        target = escape(action["target"]) or "—"
+        if "expected" in action and "actual" in action:
+            target += (
+                f'<div class="comparison">预期 {escape(action["expected"])}'
+                f"<br>实际 {escape(action['actual'])}</div>"
+            )
         rows.append(
             f'<tr class="{status}"><td>{action["seq"]}</td><td>{escape(action["time"])}</td>'
             f"<td>{escape(action['driver'])}</td><td>{escape(action['window'])}</td>"
             f"<td>{escape(action['owner'])}</td><td>{escape(action['action'])}</td>"
-            f"<td>{escape(action['target']) or '—'}</td><td>{action['duration_ms']:.1f}</td>"
+            f"<td>{target}</td><td>{action['duration_ms']:.1f}</td>"
             f"<td>{LABELS[status]}{error}</td></tr>"
         )
     opened = " open" if attempt["status"] == "failed" else ""
@@ -51,7 +57,7 @@ def _actions_html(attempt: dict) -> str:
         f'<details class="actions"{opened}><summary>动作日志 · {len(actions)} 次{failures}</summary>'
         '<div class="scroll" tabindex="0" role="region" aria-label="动作日志">'
         "<table><thead><tr><th>序号</th><th>时间</th><th>会话</th><th>窗口</th>"
-        "<th>页面对象</th><th>操作</th><th>目标</th><th>耗时 (ms)</th><th>状态</th>"
+        "<th>页面对象</th><th>操作</th><th>目标与校验</th><th>耗时 (ms)</th><th>状态</th>"
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div></details>"
     )
 

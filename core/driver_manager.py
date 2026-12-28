@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, BrowserContext, Page
 
 from core.config import current_settings
-from core.evidence import ActionLog
+from core.logger import ActionLog
 
 # 原生 Page 构建页面对象时，按 Context 身份反查用户。此处不存储活动窗口。
 _scope: ContextVar[tuple["DriverManager", ...]] = ContextVar("driver_scope", default=())

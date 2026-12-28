@@ -5,13 +5,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Self, TypeVar
 
-from playwright.sync_api import Frame, FrameLocator, Locator, Page, Response, expect
+from playwright.sync_api import Error, Frame, FrameLocator, Locator, Page, Response
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from core.config import load_yaml
-from core.driver import Driver
+from core.driver_manager import Driver
 from core.element_actions import ElementActions, Target
 from core.events import PageEvents
-from core.evidence import ActionLog, masked_screenshot
+from core.logger import NETWORK_ERROR, ActionLog, masked_screenshot
 
 PageT = TypeVar("PageT", bound="BasePage")
 
@@ -38,10 +39,11 @@ class BasePage(ElementActions, PageEvents):
             rules = Path(f"locators/{rules}.yaml")
         self.elements = load_yaml(rules) if isinstance(rules, Path) else rules
         self.log = self.driver.log if self.driver else ActionLog()
+        self._hide_text = bool(self.driver and self.driver.manager.live)
         self.window_name = self.driver.name_of(self.page) if self.driver else "standalone"
 
     @contextmanager
-    def action(self, name: str, target: Target | None = None) -> Iterator[None]:
+    def action(self, name: str, target: Target | None = None) -> Iterator[dict]:
         """只记录已声明的定位键，原生 Locator 不序列化选择器或文本。"""
         label = ""
         if isinstance(target, str):
@@ -53,10 +55,26 @@ class BasePage(ElementActions, PageEvents):
         owner = type(self).__name__
         if self.root is not self.page.main_frame:
             owner += "/iframe"
-        with self.log.action(driver, self.window_name, owner, name, label):
+        with self.log.action(driver, self.window_name, owner, name, label) as row:
             if self.page.is_closed():
                 raise RuntimeError("绑定窗口已关闭，请显式选择其他窗口")
-            yield
+            try:
+                yield row
+            except PlaywrightTimeout:
+                raise PlaywrightTimeout(f"{name}超时，已隐藏操作参数") from None
+            except Error as exc:
+                # 不传播原生调用日志中的定位器、输入、脚本或 URL。仅保留可识别的原因。
+                message = str(exc).partition("\n")[0]
+                cause = NETWORK_ERROR.search(message)
+                transient = ("frame was detached", "execution context was destroyed")
+                reason = (
+                    cause[0]
+                    if cause
+                    else next(
+                        (hint for hint in transient if hint in message.lower()), "已隐藏操作参数"
+                    )
+                )
+                raise Error(f"{name}失败，{reason}") from None
 
     def find(self, key: str) -> Locator:
         # 只共享定位规则，不能跨用户、窗口或 iframe 缓存 Locator。
@@ -190,10 +208,35 @@ class BasePage(ElementActions, PageEvents):
         with self.action("等待页面加载"):
             self.page.wait_for_load_state(state, timeout=timeout)
 
-    def expect_title(self, title, **options) -> None:
-        with self.action("断言页面标题"):
-            expect(self.page).to_have_title(title, **options)
+    @property
+    def document(self) -> Frame:
+        """按需解析当前文档。FrameLocator 在 iframe 重建后仍按定位规则查找。"""
+        if isinstance(self.root, Frame):
+            return self.root
+        owner = self.root.owner.element_handle()
+        try:
+            frame = owner.content_frame()
+            if frame is None:
+                raise RuntimeError("目标 iframe 已不存在")
+            return frame
+        finally:
+            owner.dispose()
 
-    def expect_url(self, url, **options) -> None:
-        with self.action("断言页面地址"):
-            expect(self.page).to_have_url(url, **options)
+    def execute_js(self, expression: str, arg=None):
+        """在绑定的文档中执行脚本。脚本、参数与返回值均不写日志。"""
+        with self.action("执行脚本"):
+            return self.document.evaluate(expression, arg)
+
+    def expect_title(self, title, *, sensitive: bool = False, **options) -> None:
+        read = None if sensitive or self._hide_text else lambda page: page.title()
+        with self._assertion("断言页面标题", None, title, read) as check:
+            check.to_have_title(title, **options)
+
+    def expect_url(self, url, *, sensitive: bool = True, **options) -> None:
+        # 地址可能包含票据，即使显式传入 sensitive=False 也不输出。
+        with self._assertion("断言页面地址", None, url) as check:
+            check.to_have_url(url, **options)
+
+    refresh = reload
+    get_title = title
+    get_url = url

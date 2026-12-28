@@ -16,8 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def run_suite(tmp_path):
     for name in ("config.yaml", "pyproject.toml", "conftest.py"):
         shutil.copyfile(ROOT / name, tmp_path / name)
-    for name in ("core", "hooks", "report"):
-        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "core", tmp_path / "core", ignore=shutil.ignore_patterns("__pycache__"))
 
     # 主进程和所有 worker 都替换 SMTP。若 worker 重复投递也会留下记录。
     with (tmp_path / "conftest.py").open("a", encoding="utf-8") as file:

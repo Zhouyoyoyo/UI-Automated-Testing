@@ -3,4 +3,3 @@ id: BAIDU-LOGIN-001
 url: https://www.baidu.com/
 account_prefix: uitest
 password_length: 16
-result_timeout_ms: 12000

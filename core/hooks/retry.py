@@ -1,6 +1,5 @@
 """分类只收窄重跑范围。计数、间隔、并发与夹具回收仍由 pytest-rerunfailures 管理。"""
 
-import re
 from socket import gaierror
 
 import pytest
@@ -8,12 +7,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from core.config import current_settings
-
-_NETWORK = re.compile(
-    r"\b(?:net::ERR_(?:CONNECTION_(?:CLOSED|RESET|REFUSED|ABORTED|TIMED_OUT)|"
-    r"INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NETWORK_CHANGED|TIMED_OUT)|"
-    r"NS_ERROR_(?:UNKNOWN_HOST|CONNECTION_REFUSED|NET_RESET|NET_TIMEOUT))\b"
-)
+from core.logger import NETWORK_ERROR
 
 
 def classify(error: BaseException | None) -> str:
@@ -21,7 +15,7 @@ def classify(error: BaseException | None) -> str:
         return "timeout"
     if isinstance(error, (ConnectionError, gaierror)):
         return "network"
-    if isinstance(error, BrowserError) and _NETWORK.search(str(error).partition("\n")[0]):
+    if isinstance(error, BrowserError) and NETWORK_ERROR.search(str(error).partition("\n")[0]):
         return "network"
     if isinstance(error, AssertionError):
         return "assertion"

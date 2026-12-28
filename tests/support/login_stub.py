@@ -6,7 +6,8 @@ from string import Template
 
 from playwright.sync_api import Page, Route
 
-from business.baidu.login.page import BaiduHome, BaiduLoginPanel, LoginCase
+from flow.baidu.login_flow import LoginCase
+from page.baidu.login_page import LoginPage
 
 PASSPORT = "https://passport.baidu.com/v2/"
 LOGIN = Template(Path(__file__).with_name("login.html").read_text(encoding="utf-8"))
@@ -24,6 +25,7 @@ def mount(
     *,
     entry=None,
     title="登录",
+    fault=None,
 ):
     """在当前用户的所有窗口共用一个本地登录站点，每个 Context 只安装一次。"""
     submissions = []
@@ -52,13 +54,18 @@ def mount(
           }};
         </script>
         """
+    if fault == "timeout":
+        # 模拟入口迟迟不显示，交由真实的 Playwright 点击等待报超时。
+        home = home.replace('<a class="s-top-login-btn"', '<a hidden class="s-top-login-btn"')
     documents = {
         entry or LoginCase.load().url: f"<title>{escape(title)}</title>" + home,
         PASSPORT: form,
     }
 
     def respond(route: Route):
-        if (html := documents.get(route.request.url)) is not None:
+        if fault == "network":
+            route.abort("connectionreset")
+        elif (html := documents.get(route.request.url)) is not None:
             route.fulfill(body='<meta charset="utf-8">' + html, content_type="text/html")
         else:
             route.abort()
@@ -67,8 +74,6 @@ def mount(
     return submissions
 
 
-def open_panel(page: Page) -> BaiduLoginPanel:
-    home = BaiduHome(page)
-    home.open(LoginCase.load().url)
-    home.open_login()
-    return BaiduLoginPanel.open_password_mode(page)
+def mix_windows(target: LoginPage, source: LoginPage, value: str) -> None:
+    """故意混用两个窗口的定位器，只在验证隔离保护的反例中注入。"""
+    target.fill(source.find("username"), value)

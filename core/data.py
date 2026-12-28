@@ -1,8 +1,9 @@
-"""业务 YAML 的公共入口。框架检查结构，具体业务模型处理领域约束。"""
+"""统一校验测试数据的路径、结构和行标识，具体字段交给业务层。"""
 
 from pathlib import Path
 
-from core.config import ROOT, read_mapping_or_list, valid_identifier
+from core.config import ROOT, valid_identifier
+from core.file_reader import FileReader
 
 
 def load_dataset(
@@ -11,21 +12,25 @@ def load_dataset(
     expected: type[dict] | type[list] | None = None,
     root: Path = ROOT,
     directory: Path | None = None,
+    sheet_name: str | None = None,
 ) -> dict | list[dict]:
-    """默认读 test_data，也可指定项目内的业务目录。两种入口共用格式校验。"""
+    """默认读 testdata 的 YAML，显式扩展名可选择其他格式。"""
     if not valid_identifier(name):
-        raise ValueError("需要数据文件名，省略 .yaml，不允许路径")
+        raise ValueError("需要合法的数据文件名，不允许路径")
+    if Path(name).suffix.lower() not in {".yaml", ".yml", ".json", ".xlsx", ".csv"}:
+        name += ".yaml"
     root = root.absolute()
-    path = root / (directory or "test_data") / f"{name}.yaml"
+    if directory is None:
+        directory = root / "testdata"
+        if not directory.exists() and not directory.is_symlink() and (root / "test_data").exists():
+            directory = root / "test_data"
+    path = root / directory / name
     if not path.is_relative_to(root) or ".." in path.parts:
         raise ValueError("测试数据路径必须位于项目内")
     # 检查业务目录的每一级，避免经上级符号链接跳出项目。
-    current = root
-    for part in path.relative_to(root).parts:
-        current /= part
-        if current.is_symlink():
-            raise ValueError("测试数据不接受符号链接")
-    data = read_mapping_or_list(path)
+    if any(part.is_symlink() for part in (path, *path.parents) if part.is_relative_to(root)):
+        raise ValueError("测试数据不接受符号链接")
+    data = FileReader.read(path, sheet_name)
     if expected is dict and not isinstance(data, dict):
         raise ValueError(f"{path.name} 顶层应为字典")
     if expected is list and not isinstance(data, list):
@@ -43,6 +48,11 @@ def load_dataset(
             raise ValueError(f"{where} 需要合法的字符串 id")
         if key in ids:
             raise ValueError(f"{where} 的 id 重复")
+        # CSV 原生字段都是字符串，只转换框架自身的开关，保留账号等字段的前导零。
+        if path.suffix.lower() == ".csv" and "enabled" in row:
+            flag = row["enabled"].strip().lower()
+            if flag in ("true", "false"):
+                row["enabled"] = flag == "true"
         if not isinstance(row.get("enabled", True), bool):
             raise ValueError(f"{where} 的 enabled 应为布尔值")
         ids.add(key)

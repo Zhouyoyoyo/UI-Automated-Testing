@@ -11,8 +11,8 @@ import allure
 import pytest
 
 from core.config import FAILURE_CATEGORIES, REPORTS, current_settings, valid_identifier
-from report.mail import deliver_report
-from report.render import LABELS, LEGACY_TEXT, normalize_attempt, render_html
+from core.report.mail import deliver_report
+from core.report.render import LABELS, LEGACY_TEXT, normalize_attempt, render_html
 
 TEXT_FIELDS = {"business_status", "business_message", *LEGACY_TEXT}
 FIELDS = {*TEXT_FIELDS, "screenshot", "screenshots", "actions", "action_log"}
@@ -100,6 +100,10 @@ def _safe_action(row: dict) -> dict | None:
     if status not in ("passed", "failed"):
         return None
     action = {k: row[k] if isinstance(row.get(k), str) else "" for k in ACTION_TEXT}
+    # 只接收 logger 已做脱敏的一对展示值，旧动作无需补空字段。
+    pair = (row.get("expected"), row.get("actual"))
+    if all(isinstance(v, str) and len(v) <= 120 and v.isprintable() for v in pair):
+        action["expected"], action["actual"] = pair
     # 日志只保留异常类型，避免 Playwright 的调用记录暴露输入值。
     error = row.get("error")
     kind = (

@@ -1,9 +1,9 @@
 [tool.pytest.ini_options]
-testpaths = ["business", "tests"]
+testpaths = ["testcase", "tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib -ra --tb=short --strict-markers --alluredir=reports/allure-results"
 markers = [
-    "cases(name=None): 默认读取用例同目录 data.yaml，传入名字则读取 test_data 下的共享 YAML",
+    "cases(name=None, sheet_name=None): 按用例相对路径从 testdata 读取 YAML、JSON、CSV 或 Excel 参数行",
     "live: 在独立空白上下文中运行一次百度登录演示",
 ]
 log_cli = true

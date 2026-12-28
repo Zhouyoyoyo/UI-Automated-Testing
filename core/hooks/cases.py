@@ -1,4 +1,4 @@
-"""按 YAML 行收集独立用例。Pytest 和 Allure 参数只传稳定的行 ID。"""
+"""按数据行收集独立用例。Pytest 和 Allure 参数只传稳定的行 ID。"""
 
 from copy import deepcopy
 from pathlib import Path
@@ -8,16 +8,28 @@ import pytest
 from core.config import ROOT
 from core.data import load_dataset
 
-_DATASETS = pytest.StashKey[dict[tuple[str, Path], dict[str, dict]]]()
+_DATASETS = pytest.StashKey[dict[tuple[str, Path, str | None], dict[str, dict]]]()
 
 
-def _source(node, marker) -> tuple[str, Path]:
-    # 数据集名和目录共同作为缓存键，两个业务都用 data.yaml 时也不会读到对方的数据。
-    return (marker.args[0], ROOT / "test_data") if marker.args else ("data", node.path.parent)
+def _source(node, marker) -> tuple[str, Path, str | None]:
+    # 文件、目录和工作表共同组成缓存键，同名文件或同一文件的不同工作表互不影响。
+    sheet = marker.kwargs.get("sheet_name")
+    name = marker.args[0] if marker.args else marker.kwargs.get("name")
+    if node.path.is_relative_to(ROOT / "testcase"):
+        relative = node.path.relative_to(ROOT / "testcase")
+        if name is None:
+            name = relative.stem.removeprefix("test_")
+        return name, ROOT / "testdata" / relative.parent, sheet
+    # 兼容原有的独立测试目录。
+    if name is not None:
+        return name, ROOT / "test_data", sheet
+    return "data", node.path.parent, sheet
 
 
-def _load_cases(name: str, directory: Path | None = None) -> dict[str, dict]:
-    data = load_dataset(name, root=ROOT, directory=directory)
+def _load_cases(
+    name: str, directory: Path | None = None, sheet_name: str | None = None
+) -> dict[str, dict]:
+    data = load_dataset(name, root=ROOT, directory=directory, sheet_name=sheet_name)
     rows = [data] if isinstance(data, dict) else data
     return {row["id"]: row for row in rows}
 
@@ -30,11 +42,13 @@ def pytest_generate_tests(metafunc):
     if (
         len(markers) != 1
         or len(marker.args) > 1
-        or marker.kwargs
+        or marker.kwargs.keys() - {"name", "sheet_name"}
+        or ("name" in marker.kwargs and (marker.args or not isinstance(marker.kwargs["name"], str)))
+        or ("sheet_name" in marker.kwargs and not isinstance(marker.kwargs["sheet_name"], str))
         or (marker.args and not isinstance(marker.args[0], str))
     ):
         raise pytest.UsageError(
-            '每个测试只能标记一次 @pytest.mark.cases 或 @pytest.mark.cases("文件名")'
+            "每个测试只能标记一次 @pytest.mark.cases，可指定文件名和 Excel 的 sheet_name"
         )
     if "case" not in metafunc.fixturenames:
         raise pytest.UsageError("使用 cases 标记的测试需要声明 case 参数")
@@ -53,7 +67,7 @@ def pytest_generate_tests(metafunc):
         raise pytest.UsageError(f"{metafunc.definition.nodeid} {exc}") from None
     params = []
     for case_id, row in datasets[source].items():
-        marks = () if row.get("enabled", True) else pytest.mark.skip(reason="YAML 已禁用该行")
+        marks = () if row.get("enabled", True) else pytest.mark.skip(reason="测试数据已禁用该行")
         params.append(pytest.param(case_id, id=case_id, marks=marks))
     metafunc.parametrize("case", params, indirect=True)
 

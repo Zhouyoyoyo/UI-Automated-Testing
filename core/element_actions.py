@@ -1,18 +1,39 @@
 """供 BasePage 复用的同步元素操作。目标可以是定位键或本页的 Locator。"""
 
-from collections.abc import Iterator, Sequence
+import re
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from re import Pattern
 from time import monotonic
 from typing import TYPE_CHECKING, Literal
 
-from playwright.sync_api import Error, FilePayload, Locator, expect
+from playwright.sync_api import FilePayload, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from core.logger import record_comparison
 
 Target = str | Locator
 Text = str | Pattern[str]
 Files = str | Path | FilePayload | Sequence[str | Path] | Sequence[FilePayload]
+
+
+def _text_snapshot(item: Locator, inner: bool, many: bool):
+    # 一次查询，不再等待元素出现。最多保留五项和溢出标记，不回传表单内容。
+    texts = item.evaluate_all(
+        """(nodes, inner) => {
+            const mask = 'input, textarea, select, [contenteditable=true], [data-sensitive]';
+            const items = nodes.slice(0, 6);
+            if (items.some(e => e.closest(mask) || e.querySelector(mask))) return null;
+            return items.map(e => ((inner ? e.innerText : e.textContent) ?? '').slice(0, 121));
+        }""",
+        inner,
+    )
+    if texts is None or many:
+        return texts
+    if not texts:
+        return "未匹配元素"
+    return texts[0] if len(texts) == 1 else texts
 
 
 class ElementActions:
@@ -21,27 +42,35 @@ class ElementActions:
     if TYPE_CHECKING:
         from contextlib import AbstractContextManager
 
+        page: Page
+        _hide_text: bool
+
         def resolve(self, target: Target) -> Locator: ...
-        def action(self, name: str, target: Target) -> AbstractContextManager: ...
+        def action(self, name: str, target: Target | None) -> AbstractContextManager: ...
 
     @contextmanager
-    def _element(self, name: str, target: Target, *, protect: bool = False) -> Iterator[Locator]:
+    def _element(self, name: str, target: Target) -> Iterator[Locator]:
         with self.action(name, target):
-            locator = self.resolve(target)
-            if not protect:
-                yield locator
-                return
-            # 输入、上传及断言异常可能包含明文参数，先脱敏再交给日志和报告。
+            yield self.resolve(target)
+
+    @contextmanager
+    def _assertion(
+        self, name: str, target: Target | None, expected: object, read: Callable | None = None
+    ):
+        """Playwright 决定成败。结束后才采集诊断，避免用瞬时读取替代自动等待。"""
+        with self.action(name, target) as row:
+            subject = self.page if target is None else self.resolve(target)
             try:
-                yield locator
-            except PlaywrightTimeout:
-                raise PlaywrightTimeout(f"{name}超时，已隐藏操作参数") from None
-            except Error:
-                raise Error(f"{name}失败，已隐藏操作参数") from None
+                try:
+                    yield expect(subject)
+                finally:
+                    snapshot = None if read is None else lambda: read(subject)
+                    record_comparison(row, expected, snapshot)
             except AssertionError:
-                raise AssertionError(f"{name}失败，已隐藏期望值和实际值") from None
-            except OSError:
-                raise OSError(f"{name}失败，已隐藏文件路径") from None
+                # 原异常含完整 DOM、选择器和参数，只使用脱敏后的两列构造错误。
+                raise AssertionError(
+                    f"{name}失败，预期 {row['expected']}，实际 {row['actual']}"
+                ) from None
 
     def click(self, target: Target, **options) -> None:
         with self._element("点击", target) as item:
@@ -56,20 +85,20 @@ class ElementActions:
             item.click(button="right", **options)
 
     def fill(self, target: Target, value: str, **options) -> None:
-        with self._element("填写", target, protect=True) as item:
+        with self._element("填写", target) as item:
             item.fill(value, **options)
 
     def clear(self, target: Target, **options) -> None:
-        with self._element("清空", target, protect=True) as item:
+        with self._element("清空", target) as item:
             item.clear(**options)
 
     def type_text(self, target: Target, text: str, **options) -> None:
         """逐字符触发键盘事件，适用有联想提示或逐键校验的输入框。"""
-        with self._element("逐字输入", target, protect=True) as item:
+        with self._element("逐字输入", target) as item:
             item.press_sequentially(text, **options)
 
     def press(self, target: Target, key: str, **options) -> None:
-        with self._element("按键", target, protect=True) as item:
+        with self._element("按键", target) as item:
             item.press(key, **options)
 
     def focus(self, target: Target, **options) -> None:
@@ -94,7 +123,7 @@ class ElementActions:
         self, target: Target, value: str | Sequence[str] | None = None, **options
     ) -> list[str]:
         """支持 value、label 或 index，以及多选列表。"""
-        with self._element("选择下拉选项", target, protect=True) as item:
+        with self._element("选择下拉选项", target) as item:
             return item.select_option(value, **options)
 
     def hover(self, target: Target, **options) -> None:
@@ -110,8 +139,11 @@ class ElementActions:
             item.scroll_into_view_if_needed(**options)
 
     def upload(self, target: Target, files: Files, **options) -> None:
-        with self._element("上传文件", target, protect=True) as item:
-            item.set_input_files(files, **options)
+        with self._element("上传文件", target) as item:
+            try:
+                item.set_input_files(files, **options)
+            except OSError:
+                raise OSError("上传文件失败，已隐藏文件路径") from None
 
     def text(self, target: Target, **options) -> str:
         with self._element("读取文本", target) as item:
@@ -122,7 +154,7 @@ class ElementActions:
             return item.all_inner_texts()
 
     def value(self, target: Target, **options) -> str:
-        with self._element("读取输入值", target, protect=True) as item:
+        with self._element("读取输入值", target) as item:
             return item.input_value(**options)
 
     def attribute(self, target: Target, name: str, **options) -> str | None:
@@ -144,6 +176,14 @@ class ElementActions:
     def is_checked(self, target: Target, **options) -> bool:
         with self._element("检查勾选状态", target) as item:
             return item.is_checked(**options)
+
+    def is_editable(self, target: Target, **options) -> bool:
+        with self._element("检查是否可编辑", target) as item:
+            return item.is_editable(**options)
+
+    def is_exists(self, target: Target) -> bool:
+        with self._element("检查元素是否存在", target) as item:
+            return item.count() > 0
 
     @staticmethod
     def _wait_for_next_check(signal: Locator, deadline: float) -> bool:
@@ -170,29 +210,124 @@ class ElementActions:
             item.wait_for(state=state, timeout=timeout)
 
     def expect_visible(self, target: Target, **options) -> None:
-        with self._element("断言元素可见", target) as item:
-            expect(item).to_be_visible(**options)
+        with self._assertion(
+            "断言元素可见", target, options.get("visible", True), lambda item: item.is_visible()
+        ) as check:
+            check.to_be_visible(**options)
 
     def expect_hidden(self, target: Target, **options) -> None:
-        with self._element("断言元素隐藏", target) as item:
-            expect(item).to_be_hidden(**options)
+        with self._assertion("断言元素隐藏", target, True, lambda item: item.is_hidden()) as check:
+            check.to_be_hidden(**options)
 
-    def expect_text(self, target: Target, expected: Text | Sequence[Text], **options) -> None:
-        with self._element("断言文本", target, protect=True) as item:
-            expect(item).to_have_text(expected, **options)
+    def expect_exists(self, target: Target, **options) -> None:
+        """匹配到一个或多个节点就算存在，包括隐藏节点。"""
+        with self._assertion("断言元素存在", target, "> 0", lambda item: item.count()) as check:
+            check.not_to_have_count(0, **options)
 
-    def expect_value(self, target: Target, expected: Text, **options) -> None:
-        with self._element("断言输入值", target, protect=True) as item:
-            expect(item).to_have_value(expected, **options)
+    def expect_not_exists(self, target: Target, **options) -> None:
+        with self._assertion("断言元素不存在", target, 0, lambda item: item.count()) as check:
+            check.to_have_count(0, **options)
+
+    def _expect_text(
+        self,
+        name: str,
+        target: Target,
+        expected: Text | Sequence[Text],
+        *,
+        contains: bool = False,
+        sensitive: bool = False,
+        **options,
+    ) -> None:
+        def read(item: Locator):
+            many = isinstance(expected, (list, tuple))
+            return _text_snapshot(item, bool(options.get("use_inner_text")), many)
+
+        key = target if isinstance(target, str) else target.description or ""
+        hide = (
+            sensitive
+            or self._hide_text
+            or re.search(
+                r"user|account|pass|secret|token|phone|email|profile|姓名|账号|密码|手机|邮箱",
+                key,
+                re.I,
+            )
+        )
+        with self._assertion(name, target, expected, None if hide else read) as check:
+            if contains:
+                check.to_contain_text(expected, **options)
+            else:
+                check.to_have_text(expected, **options)
+
+    def expect_text(
+        self, target: Target, expected: Text | Sequence[Text], *, sensitive: bool = False, **options
+    ) -> None:
+        self._expect_text("断言文本", target, expected, sensitive=sensitive, **options)
+
+    def expect_contains_text(
+        self, target: Target, expected: Text | Sequence[Text], *, sensitive: bool = False, **options
+    ) -> None:
+        self._expect_text(
+            "断言包含文本", target, expected, contains=True, sensitive=sensitive, **options
+        )
+
+    def expect_text_regex(
+        self, target: Target, pattern: Text, *, sensitive: bool = False, **options
+    ) -> None:
+        self._expect_text(
+            "断言文本正则", target, re.compile(pattern), sensitive=sensitive, **options
+        )
+
+    def expect_value(
+        self, target: Target, expected: Text, *, sensitive: bool = True, **options
+    ) -> None:
+        # 输入值、属性及 URL 一律不回读，sensitive=False 也不能解除保护。
+        with self._assertion("断言输入值", target, expected) as check:
+            check.to_have_value(expected, **options)
+
+    def expect_attribute(
+        self,
+        target: Target,
+        name: str,
+        expected: Text | None = None,
+        *,
+        sensitive: bool = True,
+        **options,
+    ) -> None:
+        """省略 expected 时，只验证属性存在。"""
+        with self._assertion("断言元素属性", target, expected) as check:
+            check.to_have_attribute(name, expected, **options)
 
     def expect_checked(self, target: Target, checked: bool = True, **options) -> None:
-        with self._element("断言勾选状态", target) as item:
-            expect(item).to_be_checked(checked=checked, **options)
+        with self._assertion(
+            "断言勾选状态", target, checked, lambda item: item.is_checked(timeout=80)
+        ) as check:
+            check.to_be_checked(checked=checked, **options)
 
     def expect_enabled(self, target: Target, enabled: bool = True, **options) -> None:
-        with self._element("断言可用状态", target) as item:
-            expect(item).to_be_enabled(enabled=enabled, **options)
+        with self._assertion(
+            "断言可用状态", target, enabled, lambda item: item.is_enabled(timeout=80)
+        ) as check:
+            check.to_be_enabled(enabled=enabled, **options)
+
+    def expect_disabled(self, target: Target, **options) -> None:
+        self.expect_enabled(target, False, **options)
+
+    def expect_editable(self, target: Target, editable: bool = True, **options) -> None:
+        with self._assertion(
+            "断言可编辑状态", target, editable, lambda item: item.is_editable(timeout=80)
+        ) as check:
+            check.to_be_editable(editable=editable, **options)
 
     def expect_count(self, target: Target, expected: int, **options) -> None:
-        with self._element("断言元素数", target) as item:
-            expect(item).to_have_count(expected, **options)
+        with self._assertion("断言元素数", target, expected, lambda item: item.count()) as check:
+            check.to_have_count(expected, **options)
+
+    # 简短入口和常用读法共用同一实现与日志。
+    input_text = type_text
+    scroll_to = scroll_into_view
+    get_text = text
+    get_value = value
+    get_attribute = attribute
+    get_count = count
+    exists = is_exists
+    expect_text_contains = expect_contains_text

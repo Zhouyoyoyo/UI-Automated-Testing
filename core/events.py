@@ -6,7 +6,7 @@ from re import Pattern
 from time import monotonic
 from typing import Literal
 
-from playwright.sync_api import Dialog, Download, Error, Locator, Page, Response
+from playwright.sync_api import Dialog, Download, Locator, Page, Response
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from core.element_actions import Files, Target
@@ -102,7 +102,7 @@ class PageEvents:
                 self._trigger_event(trigger, timeout)
             try:
                 event.value.set_files(files, timeout=timeout)
-            except (Error, OSError):
+            except OSError:
                 raise RuntimeError("无法设置待上传文件，请检查文件和多选限制") from None
 
     def download(
@@ -116,7 +116,7 @@ class PageEvents:
             if destination is not None:
                 try:
                     download.save_as(destination)
-                except (Error, OSError):
+                except OSError:
                     raise RuntimeError("保存下载文件失败") from None
             return download
 

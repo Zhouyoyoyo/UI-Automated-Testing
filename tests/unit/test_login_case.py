@@ -2,8 +2,11 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from business.baidu.login import page as login_page
-from business.baidu.login.page import LoginCase, LoginResult, is_baidu_page
+from core.config import current_settings
+from flow.baidu import login_flow
+from flow.baidu.login_flow import LoginCase
+from page.baidu.home_page import LoginResult
+from page.baidu.login_page import Credentials, is_baidu_page
 
 
 def test_ephemeral_data_and_redaction():
@@ -51,16 +54,40 @@ def test_site_boundary():
     assert not is_baidu_page("http://www.baidu.com/")
 
 
-@pytest.mark.parametrize("change", ["missing", "unknown", "enabled"])
+@pytest.mark.parametrize("change", ["missing", "unknown", "enabled", "runtime"])
 def test_login_model_rejects_wrong_fields_without_echoing_input(monkeypatch, change):
     data = asdict(LoginCase.load())
+    if change != "runtime":
+        del data["result_timeout_ms"]
     if change == "missing":
         del data["password_length"]
     elif change == "unknown":
         data["private-key"] = "private-value"
-    else:
+    elif change == "enabled":
         data["enabled"] = False
-    monkeypatch.setattr(login_page, "load_dataset", lambda *args, **kwargs: data)
-    with pytest.raises(ValueError, match="data.yaml 字段") as exc:
+    monkeypatch.setattr(login_flow, "load_dataset", lambda *args, **kwargs: data)
+    with pytest.raises(ValueError, match="entry.yaml 字段") as exc:
         LoginCase.load()
     assert "private" not in str(exc.value)
+
+
+def test_result_timeout_comes_from_runtime(monkeypatch):
+    monkeypatch.setitem(current_settings().browser, "result_timeout_ms", 5555)
+    assert LoginCase.load().result_timeout_ms == 5555
+
+
+def test_redaction_allows_blank_fields():
+    assert Credentials("", "sample").redact("sample 为空") == "[已隐藏] 为空"
+    assert Credentials("sample", "").redact("sample 为空") == "[测试账号] 为空"
+
+
+def test_unexpected_details_in_site_message_are_hidden():
+    inputs = Credentials("first", "second")
+    for hint in (
+        "a@example.invalid",
+        "拨打 123-456-7890",
+        "https://example.invalid/?token=test",
+        "密码" * 70,
+    ):
+        assert inputs.redact(hint) == "页面提示已隐藏"
+    assert inputs.redact("账号或密码错误") == "账号或密码错误"

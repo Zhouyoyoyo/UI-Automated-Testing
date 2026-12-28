@@ -1,0 +1,9 @@
+# 每个窗口输入不同内容，以便识别误写。不会用这些文本提交登录。
+id: login-windows
+a_main: a-main
+a_second: a-second
+b_main: b-main
+b_second: b-second
+from_a: from-a
+back_to_a: back-to-a
+blocked: blocked

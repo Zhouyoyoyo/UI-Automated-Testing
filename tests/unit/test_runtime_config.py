@@ -36,6 +36,7 @@ def test_project_local_and_explicit_override_are_independent(project):
         ("browser: {name: fake}", "browser.name"),
         ("browser: {headed: 'false'}", "browser.headed"),
         ("browser: {timeout_ms: 0}", "browser.timeout_ms"),
+        ("browser: {result_timeout_ms: -1}", "browser.result_timeout_ms"),
         ("execution: {workers: true}", "execution.workers"),
         ("execution: {reruns: -1}", "execution.reruns"),
         ("retry: {network: true}", "retry.network"),

@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import allure
 import pytest
 
-from hooks.results import BusinessReport, Results, pytest_runtest_setup
-from report.render import render_html
+from core.hooks.results import BusinessReport, Results, pytest_runtest_setup
+from core.report.render import render_html
 
 
 def report(when, outcome="passed", nodeid="test_demo", rerun=0, **props):
@@ -254,3 +254,20 @@ def test_baidu_export_and_legacy_report_reading(tmp_path):
     html = render_html(data)
     assert "已拒绝" in html and html.count('href="screenshots/1.png"') == 1
     assert "screenshots" not in attempt and "business_message" not in attempt
+
+
+def test_comparison_in_report_and_email(tmp_path):
+    results = Results(tmp_path)
+    rows = [
+        action(1, expected="<登录>", actual="A&B"),
+        action(2, expected="private", actual={"raw": "private"}),
+        action(3, expected="private", actual="x" * 121),
+        action(4, expected="private", actual="unsafe\nvalue"),
+    ]
+    results.pytest_runtest_logreport(report("call", actions=rows))
+    data = results.summary()
+    assert "private" not in json.dumps(data)
+    for standalone in (True, False):
+        html = render_html(data, standalone=standalone)
+        assert "预期 &lt;登录&gt;" in html and "实际 A&amp;B" in html
+        assert "<登录>" not in html and "private" not in html

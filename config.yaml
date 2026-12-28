@@ -5,13 +5,13 @@ environment: test
 environments:
   dev:
     base_url: https://dev.example.invalid/
-    variables: {shop: 开发店铺}
+    variables: {login_title: 开发环境登录}
   test:
     base_url: https://test.example.invalid/
-    variables: {shop: 测试店铺}
+    variables: {login_title: 测试环境登录}
   uat:
     base_url: https://uat.example.invalid/
-    variables: {shop: 验收店铺}
+    variables: {login_title: 验收环境登录}
 
 browser:
   name: auto             # Windows 优先已安装的 Edge，其他情况用 chromium

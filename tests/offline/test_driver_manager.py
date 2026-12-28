@@ -1,4 +1,4 @@
-"""多角色、多窗口的完整示例。两个用户访问同一地址，所有请求均由本地夹具响应。"""
+"""多用户、多窗口的回归测试。两个用户访问同一地址，所有请求均由本地夹具响应。"""
 
 import json
 
@@ -25,63 +25,63 @@ def mount(driver):
 
 
 def test_two_users_share_browser_but_not_identity(drivers, driver, page):
-    reviewer = BasePage(drivers.new("reviewer"))
-    assert drivers.default is driver and drivers["reviewer"] is reviewer.driver
-    assert reviewer.page.context is not driver.context
-    assert reviewer.page.context.browser is driver.context.browser
-    author = BasePage(page)
-    assert author.driver is driver
-    for session in (driver, reviewer.driver):
+    user_b = BasePage(drivers.new("user_b"))
+    assert drivers.default is driver and drivers["user_b"] is user_b.driver
+    assert user_b.page.context is not driver.context
+    assert user_b.page.context.browser is driver.context.browser
+    user_a = BasePage(page)
+    assert user_a.driver is driver
+    for session in (driver, user_b.driver):
         mount(session)
-    author.goto(SITE)
-    author.page.evaluate("localStorage.role='author';document.cookie='role=author'")
-    reviewer.goto(SITE)
-    assert reviewer.page.evaluate("[localStorage.role,document.cookie]") == [None, ""]
-    reviewer.page.evaluate("localStorage.role='reviewer'")
-    author.fill(page.locator("input"), "one")
-    reviewer.fill(reviewer.page.locator("input"), "two")
-    assert author.value(page.locator("input")) == "one"
-    assert reviewer.value(reviewer.page.locator("input")) == "two"
-    assert author.page is driver.page and reviewer.page is reviewer.driver.page
+    user_a.goto(SITE)
+    user_a.page.evaluate("localStorage.role='user_a';document.cookie='role=user_a'")
+    user_b.goto(SITE)
+    assert user_b.page.evaluate("[localStorage.role,document.cookie]") == [None, ""]
+    user_b.page.evaluate("localStorage.role='user_b'")
+    user_a.fill(page.locator("input"), "one")
+    user_b.fill(user_b.page.locator("input"), "two")
+    assert user_a.value(page.locator("input")) == "one"
+    assert user_b.value(user_b.page.locator("input")) == "two"
+    assert user_a.page is driver.page and user_b.page is user_b.driver.page
     with pytest.raises(ValueError, match="其他窗口"):
-        author.click(reviewer.page.locator("button"))
+        user_a.click(user_b.page.locator("button"))
     with pytest.raises(ValueError, match="不同窗口"):
-        BasePage(page, reviewer.page.main_frame)
+        BasePage(page, user_b.page.main_frame)
     rows = [r for r in driver.log.records if r["action"] == "填写"]
-    assert [r["driver"] for r in rows] == ["default", "reviewer"]
-    assert author.driver is not reviewer.driver and author.log is reviewer.log
+    assert [r["driver"] for r in rows] == ["default", "user_b"]
+    assert user_a.driver is not user_b.driver and user_a.log is user_b.log
 
 
 def test_context_defaults_and_per_user_override(drivers):
     options = current_settings()["browser"]
     expected = {"width": options["viewport_width"], "height": options["viewport_height"]}
     alternative = {"width": 990, "height": 670}
-    author = drivers.default
-    reviewer = drivers.new("reviewer", viewport=alternative)
-    assert author.page.viewport_size == expected
-    assert reviewer.page.viewport_size == alternative
-    assert author.new_tab("detail").viewport_size == expected
-    assert reviewer.new_tab("detail").viewport_size == alternative
+    user_a = drivers.default
+    user_b = drivers.new("user_b", viewport=alternative)
+    assert user_a.page.viewport_size == expected
+    assert user_b.page.viewport_size == alternative
+    assert user_a.new_tab("detail").viewport_size == expected
+    assert user_b.new_tab("detail").viewport_size == alternative
 
 
 def test_get_page_pins_selected_window_and_keeps_shared_log(drivers, ui):
-    reviewer = BasePage(drivers.new("reviewer"))
-    reviewer.page.set_content("<title>审批首页</title>")
-    detail = reviewer.driver.new_tab("detail")
-    detail.set_content("<title>审批详情</title>")
+    user_b = BasePage(drivers.new("user_b"))
+    user_b.page.set_content("<title>登录首页</title>")
+    detail = user_b.driver.new_tab("detail")
+    detail.set_content("<title>登录协议</title>")
 
     # 省略窗口名时，跨用户调用绑定的是调用当时选中的窗口。
-    target = ui.get_page(BasePage, driver="reviewer")
-    assert reviewer.title() == "审批首页"
-    reviewer.driver.switch_to("main")
-    assert target.title() == "审批详情"
-    assert target.driver is reviewer.driver and target.page is detail
+    target = ui.get_page(BasePage, driver="user_b")
+    assert user_b.title() == "登录首页"
+    user_b.driver.switch_to("main")
+    assert target.title() == "登录协议"
+    assert target.driver is user_b.driver and target.page is detail
     assert target.get_page(BasePage).page is detail
-    assert ui.on_driver("reviewer").page is reviewer.page
-    assert target.on_window("main").page is reviewer.page
-    assert target.log is reviewer.log is ui.log
+    assert ui.on_driver("user_b").page is user_b.page
+    assert target.on_window("main").page is user_b.page
+    assert target.log is user_b.log is ui.log
     reads = [(r["driver"], r["window"]) for r in ui.log.records if r["action"] == "读取页面标题"]
-    assert reads == [("reviewer", "main"), ("reviewer", "detail")]
+    assert reads == [("user_b", "main"), ("user_b", "detail")]
 
 
 def test_get_page_never_falls_back_on_invalid_input(driver):
@@ -112,10 +112,10 @@ def test_window_binding_and_same_account_storage(driver):
     mount(driver)
     main = BasePage(driver)
     main.goto(SITE)
-    main.page.evaluate("localStorage.role='author'")
+    main.page.evaluate("localStorage.role='user_a'")
     details = BasePage(driver.new_tab("details"))
     details.goto(SITE + "details")
-    assert details.page.evaluate("localStorage.role") == "author"
+    assert details.page.evaluate("localStorage.role") == "user_a"
     assert driver.current_name == "details"
     main.fill(main.page.locator("input"), "first")
     assert main.page is driver.window("main")
@@ -147,17 +147,17 @@ def test_popup_from_background_page_and_reused_alias(driver):
     main = BasePage(driver)
     main.goto(SITE)
     driver.new_tab("background")
-    child = main.open_popup(main.page.locator("button"), "invoice")
+    child = main.open_popup(main.page.locator("button"), "agreement")
     child.wait_url(SITE + "details")
     assert child.page.opener() is main.page
     assert child.page is driver.page
-    assert main.window_name == "main" and child.window_name == "invoice"
+    assert main.window_name == "main" and child.window_name == "agreement"
     child.close_window()
-    replacement = driver.new_tab("invoice")
+    replacement = driver.new_tab("agreement")
     with pytest.raises(RuntimeError, match="已关闭"):
         child.title()
     with pytest.raises(RuntimeError, match="已关闭"):
-        child.get_page(BasePage, window="invoice")
+        child.get_page(BasePage, window="agreement")
     with pytest.raises(ValueError):
         child.close_window()
     assert not replacement.is_closed()

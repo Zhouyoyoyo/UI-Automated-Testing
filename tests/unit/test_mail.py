@@ -44,7 +44,7 @@ def summary(status):
     cases = []
     if status:
         counts.update(total=1, **{status: 1})
-        cases.append(dict(nodeid="test_审批", status=status, attempts=[]))
+        cases.append(dict(nodeid="test_登录", status=status, attempts=[]))
     return dict(counts=counts, cases=cases)
 
 
@@ -118,7 +118,7 @@ def test_ssl_report_deduplicates_to_and_cc_and_attaches_current_results(settings
     assert message["Cc"] == "lead@example.invalid"
     assert "回归结果" in message["Subject"] and "通过 1 条" in message.get_body().get_content()
     html, raw = message.iter_attachments()
-    assert html.get_filename() == "index.html" and "test_审批" in html.get_content()
+    assert html.get_filename() == "index.html" and "test_登录" in html.get_content()
     assert raw.get_filename() == "summary.json" and json.loads(raw.get_content()) == data
     assert "fake-password" not in message.as_string()
 

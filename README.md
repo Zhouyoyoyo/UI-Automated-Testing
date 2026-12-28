@@ -1,6 +1,6 @@
 # Playwright UI 自动化测试
 
-从 [business/](business/) 找到功能，打开 `test_*.py` 就能看到执行顺序和通过条件。只有需要复用页面操作、管理复杂定位或扩展数据时，才在同一个功能目录增加文件。浏览器、窗口、日志、重跑和报告由 Pytest 统一管理。
+项目只演示一个业务功能，**百度登录**。从 [登录目录](business/baidu/login/) 进入，首页和登录面板共用一份页面代码与定位表。双用户四窗口、多环境、数据参数化和失败重跑都在同一个[本地登录页](business/baidu/login/offline/login.html)上演示。日常运行不需要提供账号。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
@@ -36,10 +36,10 @@ Windows 可用 `py -3 -m venv .venv` 创建虚拟环境，再运行 `.\.venv\Scr
 ```powershell
 python -m pip install -r requirements.txt
 python -m playwright install chromium
-python -m pytest business/notes -q --browser chromium --no-email
+python -m pytest business/baidu/login/offline/test_login.py -k login_fields -q --browser chromium --no-email
 ```
 
-第一次会看到 3 条备注用例。打开 `reports/index.html`，展开 `note-trim`，依次查看填写、保存、文本断言和会话关闭。运行全部离线检查可用 `python -m pytest -n 2 --no-email`。单独运行框架回归用 `python -m pytest tests --no-email`。
+第一次会看到 5 条登录表单用例。打开 `reports/index.html`，展开 `login-unchecked`，查看填写、提交、协议提示和会话关闭。运行全部离线检查可用 `python -m pytest -n 2 --no-email`。单独运行框架回归用 `python -m pytest tests --no-email`。
 
 IDE 选择项目虚拟环境、Pytest 运行器和项目根目录。在测试函数左侧点击运行即可。直接运行 Python 文件会跳过 Pytest 的测试收集和夹具注入。命令行与 IDE 不会自动安装浏览器或打开报告。
 
@@ -66,22 +66,20 @@ IDE 选择项目虚拟环境、Pytest 运行器和项目根目录。在测试函
 
 - [`business/`](business/)  日常开发入口，每个功能有明确的测试文件。
   - [`__init__.py`](business/__init__.py)  标识可导入的业务包。
-  - [`baidu/`](business/baidu/)  按应用集中百度相关功能。
-    - [`login/`](business/baidu/login/)  登录的测试、页面操作、定位和数据一起维护。
-      - [`test_baidu_login.py`](business/baidu/login/test_baidu_login.py)  真实测试入口，记录业务结果并判断是否通过。
-      - [`page.py`](business/baidu/login/page.py)  首页、面板、场景校验、结果模型和共享登录步骤。
+  - [`baidu/`](business/baidu/)  百度页面与用例。
+    - [`login/`](business/baidu/login/)  五组示例共用的登录功能。
+      - [`test_baidu_login.py`](business/baidu/login/test_baidu_login.py)  唯一的外部站点用例，记录实际结果并判定成功。
+      - [`page.py`](business/baidu/login/page.py)  首页、登录面板、场景校验、结果模型和共享登录步骤。
       - [`locators.yaml`](business/baidu/login/locators.yaml)  首页入口、登录表单、协议、提示和成功标志。
-      - [`data.yaml`](business/baidu/login/data.yaml)  单场景 ID、入口和虚构资料生成规则、结果等待时间。
-  - [`windows/`](business/windows/)  两名用户协同操作四个窗口。
-    - [`test_two_users_four_windows.py`](business/windows/test_two_users_four_windows.py)  构造四窗，验证跨用户写入、跨页面审批和误操作拦截。
-  - [`orders/`](business/orders/)  多环境订单审批。
-    - [`test_environment.py`](business/orders/test_environment.py)  校验地址与店铺名，模拟审批人提交和申请人刷新。
-  - [`notes/`](business/notes/)  用一条测试函数覆盖多种备注输入。
-    - [`test_notes.py`](business/notes/test_notes.py)  创建表单、输入备注、保存并核对提示。
-    - [`data.yaml`](business/notes/data.yaml)  分别定义普通、首尾空格和纯空格三行输入与预期。
-  - [`retry/`](business/retry/)  手动选择的分类重跑演练。
-    - [`retry_demo.py`](business/retry/retry_demo.py)  模拟按钮超时和连接恢复，默认不收集。
-    - [`retry.yaml`](business/retry/retry.yaml)  定义故障演练的重跑总数、间隔与分类上限。
+      - [`data.yaml`](business/baidu/login/data.yaml)  固定入口、用例 ID、虚构资料生成规则和等待时间。
+      - [`offline/`](business/baidu/login/offline/)  使用本地响应验证同一登录界面的不同操作。
+        - [`test_windows.py`](business/baidu/login/offline/test_windows.py)  登录框跨窗填写、登录态隔离、错误窗口拦截。
+        - [`test_login.py`](business/baidu/login/offline/test_login.py)  环境切换与登录表单参数化用例。
+        - [`data.yaml`](business/baidu/login/offline/data.yaml)  五组本地模拟输入、协议开关和预期错误。
+        - [`retry_demo.py`](business/baidu/login/offline/retry_demo.py)  模拟登录入口超时和导航连接中断，按文件显式执行。
+        - [`retry.yaml`](business/baidu/login/offline/retry.yaml)  限定离线故障演练的重跑次数与间隔。
+        - [`site.py`](business/baidu/login/offline/site.py)  拦截整个会话的请求，只返回本地页面，记录提交次数。
+        - [`login.html`](business/baidu/login/offline/login.html)  共用模拟表单，验证输入、显示提示、模拟登录态。
 
 ### 通用框架
 
@@ -110,8 +108,6 @@ IDE 选择项目虚拟环境、Pytest 运行器和项目根目录。在测试函
 
 - [`tests/`](tests/)  验证框架行为和示例的关键边界条件。
   - [`offline/`](tests/offline/)  使用本地页面或拦截响应验证浏览器行为。
-    - [`conftest.py`](tests/offline/conftest.py)  提供受控百度页面，记录提交次数并拦截未匹配请求。
-    - [`login.html`](tests/offline/login.html)  模拟表单、协议控件、错误反馈和登录后状态。
     - [`test_login_flow.py`](tests/offline/test_login_flow.py)  覆盖多种登录布局、结果分支和原窗口绑定。
     - [`test_driver_manager.py`](tests/offline/test_driver_manager.py)  验证用户隔离、会话状态、窗口选择和关闭。
     - [`test_element_actions.py`](tests/offline/test_element_actions.py)  验证控件、断言、定位表隔离与日志脱敏。
@@ -137,53 +133,39 @@ IDE 选择项目虚拟环境、Pytest 运行器和项目根目录。在测试函
 | 多条测试反复执行相同操作 | 同目录 `page.py` | 可以有多个类和一个共享函数，测试保留最终断言 |
 | 控件多，定位经常变化 | 同目录 `locators.yaml` | 少量控件可直接用原生 Locator 或类内字典 |
 
-### 用一个文件开始
+### 在现有文件增加一条用例
 
-例如新建 `business/publish/test_publish.py`。下例完全在本地执行，无需填写浏览器驱动、日志或清理代码。
+只验证登录框打开后密码是否为空，可以在 [offline/test_login.py](business/baidu/login/offline/test_login.py) 末尾追加以下函数。文件顶部已导入 `mount` 和 `open_panel`。
 
 ```python
-def test_publish(ui, report):
-    ui.page.set_content("""<button onclick="this.textContent='已发布'">发布</button>""")
-    button = ui.page.get_by_role("button")
-    ui.click(button)
-    ui.expect_text(button, "已发布")
-    report.result("published", "公告已发布")
+def test_password_starts_empty(page):
+    mount(page)
+    panel = open_panel(page)
+    panel.expect_value("password", "")
 ```
 
-用 `python -m pytest business/publish -q --no-email` 运行。`ui` 已固定到当前用例的默认主窗口。若业务层已经返回脱敏的失败原因，先调用 `report.result()`，再做断言，报告才能在失败时保留原因。只写业务状态不会改变 Pytest 的通过或失败结论。
+用 `python -m pytest business/baidu/login/offline/test_login.py::test_password_starts_empty -q --no-email` 单独运行。这个写法沿用现有登录表单、定位和日志。若业务层已经返回脱敏的失败原因，先调用 `report.result()`，再做断言，报告才能在失败时保留原因。业务状态和 Pytest 测试结论分别记录。
 
 ### 复用同一页的操作
 
-跨目录使用页面类时用完整包路径导入，例如 `from business.baidu.login.page import BaiduHome`。业务类继承 `BasePage`，可以在同一个模块中按页面或弹窗分别定义类。测试函数按顺序编排不同页面。已有多个调用方需要同一串操作时，把它放进业务目录的共享函数。
-
-下面展示本地定位表的写法。假设 `page.py` 同目录有 `locators.yaml`，其中一项是 `publish: {role: button, name: 发布}`。
-
-```python
-from pathlib import Path
-from core.base_page import BasePage
-
-
-class PublishPage(BasePage):
-    locators = Path(__file__).with_name("locators.yaml")
-
-    def publish(self):
-        self.click("publish")
-```
+需要完整登录流程时调用 `login(home)`。只检查某个字段时，用 `open_panel(page)` 返回的 `BaiduLoginPanel` 操作当前窗口。页面类在 [page.py](business/baidu/login/page.py) 里，通过 `Path(__file__).parent / "locators.yaml"` 读取同一份规则。修改账号输入框定位只需改 [locators.yaml](business/baidu/login/locators.yaml) 中的 `username`。
 
 `locators` 接受规则字典、明确的 `Path` 或共享定位表名称。字符串 `"common"` 读取根目录的 `locators/common.yaml`。定位表以完整路径缓存，只存规则。每次操作都从当前对象的 `root` 创建 Locator。支持 CSS 字符串，以及 `role` 搭配 `name`、`text`、`label`、`placeholder`、`test_id` 等字典规则。
 
 ### 增加数据行
 
-参考 [备注用例](business/notes/test_notes.py)。无参数 `@pytest.mark.cases` 读取测试文件旁的 `data.yaml`，`@pytest.mark.cases("rows")` 读取根目录的 `test_data/rows.yaml`。共享目录按需创建。显式名称不带扩展名，不接受路径。顶层支持单个字典或非空字典列表。
+参考 [登录表单用例](business/baidu/login/offline/test_login.py)。无参数 `@pytest.mark.cases` 读取测试文件旁的 `data.yaml`，`@pytest.mark.cases("rows")` 读取根目录的 `test_data/rows.yaml`。共享目录按需创建。显式名称不带扩展名，不接受路径。顶层支持单个字典或非空字典列表。
 
 ```yaml
-- id: note-recheck
-  note: "  再检查一次  "
-  expected: 已保存「再检查一次」
+- id: login-blank-username
+  username: "   "
+  password: demo-only-ok
+  agree: true
+  error: 请输入账号
   enabled: true
 ```
 
-把这一行追加到 [备注数据](business/notes/data.yaml) 即可扩展同类测试。`id` 在同一文件内唯一，使用 1 到 64 位字母、数字、点、下划线或连字符，首字符为字母或数字。行 ID 会进入测试名称和报告，不能包含敏感数据。`enabled: false` 保留该行并标记为跳过。登录的单场景额外检查固定字段，不接受这个行开关。
+把这一行追加到 [offline/data.yaml](business/baidu/login/offline/data.yaml) 即可扩展同类测试。这里只能填写虚构数据。`id` 在同一文件内唯一，使用 1 到 64 位字母、数字、点、下划线或连字符，首字符为字母或数字。行 ID 会进入测试名称和报告，不能包含敏感数据。`enabled: false` 保留该行并标记为跳过。上一级 [login/data.yaml](business/baidu/login/data.yaml) 是独立的入口配置，额外检查固定字段，不接受这个行开关。
 
 Pytest 使用 `importlib` 导入模式，同名测试文件可以分属不同业务目录。参数缓存用目录和数据集名称共同区分，报告按完整 `nodeid` 汇总。两个功能都叫 `data.yaml`，甚至都使用 `id: normal`，也分别收集、执行和记录。
 
@@ -211,60 +193,68 @@ python -m pytest "tests/offline/test_login_flow.py::test_rejection_and_agreement
 ### B 双用户四窗口
 
 ```powershell
-python -m pytest business/windows -q --no-email
+python -m pytest business/baidu/login/offline/test_windows.py -q --no-email
 ```
 
-[四窗测试](business/windows/test_two_users_four_windows.py) 用 `four_windows` 复用默认会话作为 A，调用 `drivers.new("B")` 建立另一个独立的 Context，各自再开一个 `detail`。同一用户的窗口共享站点状态，A 与 B 的 Cookie 和本地存储分别管理。
-
-下面是跨窗写入的核心片段，变量来自该测试。两个用户故意选中与目标相反的窗口。
+[四窗测试](business/baidu/login/offline/test_windows.py) 用默认会话代表 A，通过 `drivers.new("B")` 建立独立会话 B。每人有 `main` 和 `second` 两个窗口。以下片段取自第一条用例，四个登录面板都已打开。
 
 ```python
-a.switch_to("detail")
+a.switch_to("second")
 b.switch_to("main")
-target = a_main.get_page(NotePage, driver="B", window="detail")
-target.fill("note", "从 A 写入 B 详情")
-a_main.fill("note", "继续写 A 主窗口")
+target = a_main.get_page(BaiduLoginPanel, driver="B", window="second")
+target.fill("username", "from-a")
+a_main.fill("username", "back-to-a")
 ```
 
-`get_page` 按会话和窗口别名取得已存在的 Page，构造目标类实例。`target` 与原 B 详情对象可以是两个 Python 对象，却持有同一个 Page。它不打开新页，也不改变任一会话当前的选择。四窗测试还验证跨页面类审批、拒绝外窗 Locator，以及关闭窗口后同名重开不会让旧对象误写新页面。
+1. 第一个测试检查四个输入框和最后两条填写日志。虽然当前选中的是 A 的第二窗和 B 的主窗，实际写入的是 B 的第二窗和 A 的主窗。绑定目标无需切换前台。
+2. 第二个测试从 A 的登录面板获取 B 的首页对象，在 B 主窗完成一次本地模拟登录。B 的第二窗刷新后看到用户菜单，A 的第二窗仍看到登录入口，A 主窗保留自己的输入。
+3. 第三个测试确认外窗 Locator 被拒绝。关闭并同名重开窗口后，旧对象不能写入新窗口。
 
-### C 多环境订单审批
+### C 多环境登录入口
 
 ```powershell
-python -m pytest business/orders --env uat -q --no-email
+python -m pytest business/baidu/login/offline/test_login.py::test_login_environment --env uat -q --no-email
 ```
 
-[订单测试](business/orders/test_environment.py) 通过 `env` 取得店铺名，DriverManager 为两个用户配置相同的 `base_url`。两人都访问 `orders/42` 并检查完整 URL、标题和初始状态。审批人在独立窗口提交，申请人刷新后也应看到已通过。最后写入 `approved` 和业务提示。
+把 `uat` 换为 `dev` 或 `test` 即可切换环境。[用例](business/baidu/login/offline/test_login.py) 用相对路径 `login` 验证浏览器上下文的基础地址，再核对登录标题与表单。以 UAT 为例，地址为 `https://uat.example.invalid/login`，标题为“验收环境登录”。点击入口后检查账号框、密码框及未勾选的协议，提交次数应为零。
 
-两个 Context 的请求由同一个本地回调响应，订单状态由闭包共享。这个示例验证环境传递和多用户观察结果，对外部环境连通性不作判断。
+[本地站点](business/baidu/login/offline/site.py) 在打开页面之前拦截请求。这里验证的是配置传递和登录界面，不检测公网或内网连通性。
 
-### D 测试数据参数化
+### D 登录数据参数化
 
 ```powershell
-python -m pytest business/notes --collect-only --no-email -q
-python -m pytest "business/notes/test_notes.py::test_save_note[note-trim]" -q --no-email
+python -m pytest business/baidu/login/offline/test_login.py -k login_fields --collect-only --no-email -q
+python -m pytest "business/baidu/login/offline/test_login.py::test_login_fields[login-empty-password]" -q --no-email
 ```
 
-`pytest_generate_tests` 以行 ID 间接参数化 `case`。收集阶段只传 ID，`case` 夹具在每次尝试时深复制完整行。`test_save_note` 创建本地表单并填写输入，浏览器脚本去除首尾空格，断言核对页面文字。普通、首尾空格和空白行各有自己的结果与日志。仅收集不生成新汇总报告。
+`pytest_generate_tests` 以行 ID 间接参数化 `case`。收集阶段只传 ID，每次执行由夹具深复制当前行。测试填写本地表单，按 `agree` 决定是否勾选，提交一次。模拟页独立校验输入，测试用 `error` 核对反馈。空字符串表示预期成功，还要确认用户菜单与登录状态。
 
-### E 失败分类重跑
+| 行 ID | 预期反馈 |
+| --- | --- |
+| `login-success` | 显示用户菜单 |
+| `login-wrong-password` | 账号或密码错误 |
+| `login-empty-username` | 请输入账号 |
+| `login-empty-password` | 请输入密码 |
+| `login-unchecked` | 请勾选协议 |
+
+### E 登录失败分类重跑
 
 ```powershell
-python -m pytest business/retry/retry_demo.py --ui-config=business/retry/retry.yaml -q --no-email
+python -m pytest business/baidu/login/offline/retry_demo.py --ui-config=business/baidu/login/offline/retry.yaml -q --no-email
 ```
 
-[故障演练](business/retry/retry_demo.py) 故意使用默认收集规则以外的文件名，需要指定文件及 [专用配置](business/retry/retry.yaml)。只选目录通常收集不到这两条。漏传配置时，项目默认不会重跑。
+[故障演练](business/baidu/login/offline/retry_demo.py) 需要显式指定文件和 [专用配置](business/baidu/login/offline/retry.yaml)。普通目录运行不收集这两条。每次尝试都会新建浏览器上下文，恢复后只检查密码框可见，整个过程不提交登录。
 
-- 延迟保存首次在不可操作按钮上等待 500 毫秒后超时。下一次重建页面，按钮可用，保存后文字断言通过。
-- 连接恢复在前两次直接抛出模拟的连接重置异常，第三次创建页面并验证恢复提示。没有请求远端服务。
+- `timeout` 首次在本地隐藏登录入口，点击等待 500 毫秒后超时。第二次打开表单成功。
+- `network` 前两次在页面路由中模拟连接重置。第三次由本地响应正常打开页面。
 
 ### 三组 YAML 示例一起运行
 
 ```powershell
-python -m pytest business/orders business/notes business/retry/retry_demo.py --env uat --ui-config=business/retry/retry.yaml -n 2 --no-email -q
+python -m pytest business/baidu/login/offline/test_login.py business/baidu/login/offline/retry_demo.py --env uat --ui-config=business/baidu/login/offline/retry.yaml -n 2 --no-email -q
 ```
 
-使用仓库提供的数据和配置，期望汇总 6 条用例，4 条直接通过、2 条重试通过。首次执行 6 次，加上按钮超时重跑 1 次和连接异常重跑 2 次，共 9 次尝试。三次失败尝试各有一张截图。终端的 `6 passed, 3 rerun` 与汇总的 `passed=4, flaky=2` 描述的是同一轮执行。
+按仓库默认数据，环境 1 条、表单参数 5 条、故障演练 2 条，共 8 条。终端期望 `8 passed, 3 rerun`。报告按最终结果展示 6 条直接通过和 2 条重试通过，保留 11 次尝试与 3 张失败截图。
 
 ## 运行配置
 
@@ -283,7 +273,7 @@ python -m pytest business/orders business/notes business/retry/retry_demo.py --e
 environment: uat
 environments:
   uat:
-    variables: {shop: 验收店铺}
+    variables: {login_title: 验收环境登录}
 browser:
   name: chromium
   headed: true
@@ -315,7 +305,7 @@ retry:
 
 `auto` 在 Windows 优先使用检测到的 Edge，其余情况使用 Chromium。已设置 `UI_BROWSER_PATH` 时自动选择 Chromium，启动时使用提供的可执行文件。品牌浏览器需要本机安装。其他引擎先安装对应浏览器，例如 `python -m playwright install firefox`。
 
-环境地址只允许 HTTP 或 HTTPS，不带凭据、查询或片段。框架补齐末尾斜线。若地址为 `https://example.invalid/app/`，则 `goto("orders/42")` 保留 `/app/`，`goto("/orders/42")` 从域名根目录开始。接入自己的环境时，还需要将示例中的本地页面或路由换成实际业务导航。
+环境地址只允许 HTTP 或 HTTPS，不带凭据、查询或片段。框架补齐末尾斜线。若地址为 `https://example.invalid/app/`，则 `goto("login")` 保留 `/app/`，`goto("/login")` 从域名根目录开始。接入自己的环境时，还需要将示例中的本地页面或路由换成实际业务导航。
 
 ### 分类重跑
 
@@ -347,7 +337,7 @@ email:
   password_env: UI_SMTP_PASSWORD
   sender: qa@example.invalid
   to: [owner@example.invalid]
-  cc: [reviewer@example.invalid]
+  cc: [team@example.invalid]
   subject: UI 自动化测试报告
 ```
 
@@ -409,17 +399,17 @@ flowchart TD
 | 调用 | 行为 |
 | --- | --- |
 | `drivers.new("B")`、`drivers["B"]` | 创建独立用户并打开 main，或获取已有用户 |
-| `driver.new_tab("detail", activate=False)` | 新建详情页，保留当前选择 |
+| `driver.new_tab("second", activate=False)` | 新建第二个窗口，保留当前选择 |
 | `driver.window("main")`、`driver.windows` | 取原生 Page 或查看当前存活窗口 |
-| `ui.get_page(OrderPage)` | 在原对象绑定的 Page 上创建另一个页面对象 |
-| `ui.get_page(OrderPage, driver="B")` | 使用 B 此刻选中的窗口 |
-| `ui.get_page(OrderPage, driver="B", window="detail")` | 明确指定用户和窗口，双方当前选择保持原样 |
-| `ui.on_driver("B", "detail")`、`ui.on_window("detail")` | 返回同一页面类型的新对象 |
-| `driver.switch_to("detail")`、`ui.switch_window("detail")` | 切到前台，分别返回原生 Page 或新页面对象 |
+| `ui.get_page(BaiduHome)` | 在原对象绑定的 Page 上创建另一个页面对象 |
+| `ui.get_page(BaiduHome, driver="B")` | 使用 B 此刻选中的窗口 |
+| `ui.get_page(BaiduHome, driver="B", window="second")` | 明确指定用户和窗口，双方当前选择保持原样 |
+| `ui.on_driver("B", "second")`、`ui.on_window("second")` | 返回同一页面类型的新对象 |
+| `driver.switch_to("second")`、`ui.switch_window("second")` | 切到前台，分别返回原生 Page 或新页面对象 |
 | `driver.switch_by_index(0)`、`driver.switch_match(title="标题")` | 按序号或精确标题、URL 选择，匹配不唯一会报错 |
-| `with driver.use_window("detail") as tab:` | 临时切换，退出时原窗口仍存活则恢复 |
-| `ui.open_popup(link, "detail")` | 优先在源窗口监听新页，再触发点击，得到同类型对象 |
-| `driver.expect_popup("detail", source=page)` | 上下文管理器，适合自定义触发方式 |
+| `with driver.use_window("second") as tab:` | 临时切换，退出时原窗口仍存活则恢复 |
+| `ui.open_popup(link, "second")` | 优先在源窗口监听新页，再触发点击，得到同类型对象 |
+| `driver.expect_popup("second", source=page)` | 上下文管理器，适合自定义触发方式 |
 | `ui.in_frame(frame)`、`ui.main_frame()` | 进入对应文档或回主文档。`get_page` 总是从目标主文档开始 |
 | `ui.close_window()`、`driver.close_others(keep="main")` | 关闭实际绑定窗口或只保留指定窗口 |
 | `driver.storage_state()`、`driver.clear_cookies()` | 读取授权状态快照或清理当前用户 Cookie，快照不能写入日志 |
@@ -479,7 +469,7 @@ flowchart TD
 
 ```powershell
 python -m pytest -n 2 --no-email
-python -m pytest business/retry/retry_demo.py --ui-config=business/retry/retry.yaml --no-email
+python -m pytest business/baidu/login/offline/retry_demo.py --ui-config=business/baidu/login/offline/retry.yaml --no-email
 ```
 
 先归档第一轮报告，再运行第二条命令。拉取请求或手动触发 [离线工作流](.github/workflows/offline.yml) 后，Ubuntu 使用 Python 3.12 和 Chromium 并行检查默认离线套件，完成后尝试上传 `offline-reports`，保留 7 天。故障演练按上方命令单独执行。需要接入外部站点的业务测试应放在默认收集目录之外，按路径显式运行，避免普通回归产生外部操作。`live` 仅用于指定的百度演示。

@@ -16,12 +16,12 @@ from hooks import cases
     [
         ("[]", "非空列表"),
         ("- ", "非空字典"),
-        ("- note: private", "字符串 id"),
+        ("- account: private", "字符串 id"),
         ("- id: 123", "字符串 id"),
         ("- id: private@example.invalid", "字符串 id"),
         ("- {id: a, enabled: 0}", "布尔值"),
         ("- id: a\n- id: a", "id 重复"),
-        ("- {id: a, note: private, note: b}", "重复"),
+        ("- {id: a, account: private, account: b}", "重复"),
     ],
     ids=["empty", "null", "missing", "numeric", "unsafe", "bad-flag", "same-id", "same-key"],
 )
@@ -46,8 +46,8 @@ def test_no_paths_in_marker(name):
         ("- id: row", dict, "顶层应为字典"),
         ("id: single", list, "顶层应为非空列表"),
         ("{}", dict, "非空字典"),
-        ("note: private", dict, "字符串 id"),
-        ("id: single\nenabled: 'false'\nnote: private", dict, "布尔值"),
+        ("account: private", dict, "字符串 id"),
+        ("id: single\nenabled: 'false'\naccount: private", dict, "布尔值"),
     ],
     ids=["list-as-dict", "dict-as-list", "empty-dict", "missing-id", "quoted-flag"],
 )
@@ -79,20 +79,20 @@ def test_dataset_rejects_symlinks(tmp_path, directory):
 
 
 def test_dataset_stays_inside_project(tmp_path):
-    for directory in (tmp_path.parent, Path("notes/../other")):
+    for directory in (tmp_path.parent, Path("login/../other")):
         with pytest.raises(ValueError, match="项目内"):
             load_dataset("data", directory=directory, root=tmp_path)
 
 
 def test_dataset_rejects_linked_parent(tmp_path):
-    (tmp_path / "original/notes").mkdir(parents=True)
-    (tmp_path / "original/notes/data.yaml").write_text("id: valid", encoding="utf-8")
+    (tmp_path / "original/login").mkdir(parents=True)
+    (tmp_path / "original/login/data.yaml").write_text("id: valid", encoding="utf-8")
     try:
         (tmp_path / "link").symlink_to(tmp_path / "original", target_is_directory=True)
     except (NotImplementedError, OSError):
         pytest.skip("当前文件系统或账户不支持创建符号链接")
     with pytest.raises(ValueError, match="符号链接"):
-        load_dataset("data", directory=tmp_path / "link/notes", root=tmp_path)
+        load_dataset("data", directory=tmp_path / "link/login", root=tmp_path)
 
 
 def test_marker_requires_one_dataset_and_case_fixture():
@@ -110,10 +110,10 @@ def test_case_ids_skip_and_data_isolation(tmp_path):
     # 在独立进程验证真实收集、参数序列化和每次调用的数据副本。
     (tmp_path / "test_data").mkdir()
     (tmp_path / "test_data/rows.yaml").write_text(
-        "- {id: normal, notes: [private]}\n- {id: later, enabled: false}", encoding="utf-8"
+        "- {id: normal, accounts: [private]}\n- {id: later, enabled: false}", encoding="utf-8"
     )
     (tmp_path / "test_data/single.yaml").write_text(
-        "id: single\nform: {note: private}", encoding="utf-8"
+        "id: single\nform: {account: private}", encoding="utf-8"
     )
     (tmp_path / "conftest.py").write_text(
         "from pathlib import Path\nfrom hooks import cases\n"
@@ -128,12 +128,12 @@ import pytest
 @pytest.mark.parametrize("repeat", [1, 2])
 def test_form(case, request, repeat):
     assert request.node.callspec.params["case"] == case["id"] == "normal"
-    assert case["notes"].pop() == "private"
+    assert case["accounts"].pop() == "private"
 
 @pytest.mark.cases("single")
 def test_single(case, request):
     assert request.node.callspec.params["case"] == case["id"] == "single"
-    assert case["form"]["note"] == "private"
+    assert case["form"]["account"] == "private"
     assert ("case_id", "single") in request.node.user_properties
 """,
         encoding="utf-8",

@@ -1,8 +1,16 @@
 """所有场景都从首页开始，经过与真实用例相同的页面对象与登录函数。"""
 
+from functools import partial
+
 import pytest
 
+from business.baidu.login.offline.site import mount
 from business.baidu.login.page import BaiduHome, BaiduLoginPanel, LoginCase, login
+
+
+@pytest.fixture
+def baidu_stub(page):
+    return partial(mount, page)
 
 
 @pytest.mark.parametrize("control", ['<a href="#">登录</a>', "<button>登录</button>"])

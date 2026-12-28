@@ -20,7 +20,7 @@ from hooks.retry import classify
         (Error("Locator.fill: error\nnet::ERR_CONNECTION_RESET"), "other"),
         (ValueError("net::ERR_CONNECTION_REFUSED"), "other"),
         (AssertionError("timeout"), "assertion"),
-        (pytest.fail.Exception("订单未通过"), "business"),
+        (pytest.fail.Exception("登录被拒绝"), "business"),
         (None, "other"),
     ],
 )

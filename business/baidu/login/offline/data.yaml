@@ -1,0 +1,26 @@
+# 仅用于本地模拟表单。账号与密码均为虚构示例，禁止填入真实凭据。
+- id: login-success
+  username: demo@example.invalid
+  password: demo-only-ok
+  agree: true
+  error: ""
+- id: login-wrong-password
+  username: demo@example.invalid
+  password: demo-only-wrong
+  agree: true
+  error: 账号或密码错误
+- id: login-empty-username
+  username: ""
+  password: demo-only-ok
+  agree: true
+  error: 请输入账号
+- id: login-empty-password
+  username: demo@example.invalid
+  password: ""
+  agree: true
+  error: 请输入密码
+- id: login-unchecked
+  username: demo@example.invalid
+  password: demo-only-ok
+  agree: false
+  error: 请勾选协议

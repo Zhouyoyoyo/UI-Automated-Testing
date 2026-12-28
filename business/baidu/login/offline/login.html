@@ -13,6 +13,14 @@
   const login = document.querySelector('#login');
   const toggle = login.querySelector('p');
   const form = login.querySelector('form');
+  function showUser() {
+    login.hidden = true;
+    document.querySelector('#u1').innerHTML = '<a id="s-top-username">演示用户</a>';
+  }
+  // 只存模拟状态。新标签重载时复用本用户的状态，不存输入内容。
+  if (document.querySelector('#u1') && localStorage.getItem('signedIn') === 'yes') {
+    showUser();
+  }
   toggle.onclick = () => {
     toggle.hidden = true;
     form.hidden = false;
@@ -40,9 +48,19 @@
         case 'challenge':
           login.insertAdjacentHTML('beforeend', '<div role="dialog">请完成安全验证</div>');
           break;
+        case 'validate': {
+          // 仅本地模拟表单校验。输入来自 YAML，预期结果只由测试读取。
+          const error = login.querySelector('.pass-generalError');
+          if (!form.elements.userName.value.trim()) error.textContent = '请输入账号';
+          else if (!form.elements.password.value) error.textContent = '请输入密码';
+          else if (!form.querySelector('#TANGRAM__PSP_42__isAgree:checked')) error.textContent = '请勾选协议';
+          else if (form.elements.password.value !== 'demo-only-ok') error.textContent = '账号或密码错误';
+          else showUser();
+          break;
+        }
         case 'success':
-          login.hidden = true;
-          document.querySelector('#u1').innerHTML = '<a id="s-top-username">演示用户</a>';
+          localStorage.setItem('signedIn', 'yes');
+          showUser();
           break;
         case 'disappear':
           login.hidden = true;

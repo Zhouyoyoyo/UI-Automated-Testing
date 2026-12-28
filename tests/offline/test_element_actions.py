@@ -10,42 +10,42 @@ from core.base_page import BasePage
 
 def test_ui_reuses_page_and_action_log(ui, page, driver):
     assert ui.page is page and ui.driver is driver
-    ui.page.set_content("<button onclick=\"this.textContent='已保存'\">保存</button>")
+    ui.page.set_content("<button onclick=\"this.textContent='已登录'\">登录</button>")
     button = ui.page.get_by_role("button")
     ui.click(button)
-    ui.expect_text(button, "已保存")
+    ui.expect_text(button, "已登录")
     assert ui.log is driver.log
 
 
 def test_inline_locators_follow_frame_and_hide_values(ui):
-    class Editor(BasePage):
+    class LoginForm(BasePage):
         locators = {
-            "editor": "iframe",
-            "title": {"placeholder": "private-placeholder"},
+            "form": "iframe",
+            "username": {"placeholder": "private-placeholder"},
             "invalid": {"unsupported": "private-rule"},
         }
 
     ui.page.set_content(
         """<input><iframe srcdoc='<input placeholder="private-placeholder">'></iframe>"""
     )
-    editor = ui.get_page(Editor).in_frame("editor")
-    editor.fill("title", "private-input")
-    editor.expect_value("title", "private-input")
+    form = ui.get_page(LoginForm).in_frame("form")
+    form.fill("username", "private-input")
+    form.expect_value("username", "private-input")
     ui.expect_value(ui.page.locator("input"), "")
-    with pytest.raises(KeyError, match="Editor.*title") as unknown:
-        editor.click("private-unknown")
-    with pytest.raises(ValueError, match="Editor.invalid") as invalid:
-        editor.find("invalid")
+    with pytest.raises(KeyError, match="LoginForm.*username") as unknown:
+        form.click("private-unknown")
+    with pytest.raises(ValueError, match="LoginForm.invalid") as invalid:
+        form.find("invalid")
     assert "private-" not in str(unknown.value) + str(invalid.value) + ui.log.jsonl()
 
 
 def test_edit_with_yaml_and_locator(page, tmp_path):
-    class Editor(BasePage):
+    class LoginForm(BasePage):
         locators = tmp_path / "locators.yaml"
 
-    Editor.locators.write_text("username: 'input[name=userName]'", encoding="utf-8")
+    LoginForm.locators.write_text("username: 'input[name=userName]'", encoding="utf-8")
     page.set_content('<input name="userName" onblur="this.dataset.done=1">')
-    ui = Editor(page)
+    ui = LoginForm(page)
     field = page.locator("input")
     ui.focus("username")
     assert field.evaluate("el => document.activeElement === el")
@@ -63,26 +63,26 @@ def test_locator_files_are_isolated_by_feature(page, tmp_path, monkeypatch):
     from core import config
 
     monkeypatch.setattr(config, "ROOT", tmp_path)
-    page.set_content("<button>提交</button><button>批准</button>")
-    for directory, button in [("orders", "提交"), ("reviews", "批准"), ("locators", "提交")]:
+    page.set_content("<button>登录</button><button>同意</button>")
+    for directory, button in [("login", "登录"), ("agreement", "同意"), ("locators", "登录")]:
         folder = tmp_path / directory
         folder.mkdir()
         (folder / "locators.yaml").write_text(
-            f"save: {{role: button, name: {button}}}", encoding="utf-8"
+            f"confirm: {{role: button, name: {button}}}", encoding="utf-8"
         )
 
-    class Order(BasePage):
-        locators = tmp_path / "orders" / "locators.yaml"
+    class Login(BasePage):
+        locators = tmp_path / "login" / "locators.yaml"
 
-    class Review(BasePage):
-        locators = tmp_path / "reviews" / "locators.yaml"
+    class Agreement(BasePage):
+        locators = tmp_path / "agreement" / "locators.yaml"
 
     class Shared(BasePage):
         locators = "locators"
 
-    Order(page).expect_text("save", "提交")
-    Review(page).expect_text("save", "批准")
-    Shared(page).expect_text("save", "提交")
+    Login(page).expect_text("confirm", "登录")
+    Agreement(page).expect_text("confirm", "同意")
+    Shared(page).expect_text("confirm", "登录")
 
 
 def test_check_select_upload_and_disabled_state(page, ui):

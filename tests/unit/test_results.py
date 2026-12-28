@@ -100,11 +100,11 @@ def action(seq, **changes):
     return {
         "seq": seq,
         "time": "10:42:02.265",
-        "driver": "buyer",
+        "driver": "user_a",
         "window": "main",
-        "owner": "Checkout",
+        "owner": "LoginForm",
         "action": "点击",
-        "target": "pay",
+        "target": "submit",
         "status": "passed",
         "duration_ms": 31.1,
         "error": "",
@@ -116,8 +116,8 @@ def test_actions_and_screenshots_are_scoped_per_attempt(tmp_path):
     results = Results(tmp_path)
     rows = [action(2, status="failed", error="TimeoutError"), action(1)]
     images = [
-        {"driver": "buyer", "window": "main", "path": "screenshots/main.png"},
-        {"driver": "seller", "window": "商品", "path": "screenshots/a b.png"},
+        {"driver": "user_a", "window": "main", "path": "screenshots/main.png"},
+        {"driver": "user_b", "window": "协议", "path": "screenshots/a b.png"},
     ]
     for event in [
         report("setup", actions=[action(1)], screenshot="screenshots/fallback.png"),
@@ -130,7 +130,7 @@ def test_actions_and_screenshots_are_scoped_per_attempt(tmp_path):
             screenshot="screenshots/fallback.png",
         ),
         report("teardown", actions=rows, screenshots=images),
-        report("call", rerun=1, actions=[action(1, driver="seller")], action_log="logs/two.jsonl"),
+        report("call", rerun=1, actions=[action(1, driver="user_b")], action_log="logs/two.jsonl"),
     ]:
         results.pytest_runtest_logreport(event)
     results.pytest_sessionfinish()
@@ -138,11 +138,11 @@ def test_actions_and_screenshots_are_scoped_per_attempt(tmp_path):
     first, second = data["cases"][0]["attempts"]
     assert first["actions"] == [rows[1], rows[0]]
     assert first["screenshots"] == images
-    assert second["actions"] == [action(1, driver="seller")]
+    assert second["actions"] == [action(1, driver="user_b")]
     assert "screenshots" not in second
     html = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert 'href="logs/one.jsonl"' in html and 'href="logs/two.jsonl"' in html
-    assert 'href="screenshots/a%20b.png"' in html and "seller / 商品" in html
+    assert 'href="screenshots/a%20b.png"' in html and "user_b / 协议" in html
     assert 'href="screenshots/main.png"' in html and "fallback.png" not in html
     assert 'class="actions" open' in html and "TimeoutError" in html
     assert html.count("<tbody>") == 2
@@ -198,32 +198,32 @@ def test_rerun_resets_action_log():
 def test_business_result_is_scoped_to_each_attempt(tmp_path, monkeypatch, caplog):
     attach = Mock()
     monkeypatch.setattr(allure, "attach", attach)
-    node = SimpleNamespace(nodeid="test_demo", user_properties=[("case_id", "order-1")])
+    node = SimpleNamespace(nodeid="test_demo", user_properties=[("case_id", "login-1")])
     # 离线环境可以与演示同名，仍然只应导出通用字段。
     results = Results(tmp_path, runtime={"environment": "baidu-live"})
     with caplog.at_level(logging.INFO):
-        BusinessReport(node).result(status="pending", message="等待 <审批>")
-    attach.assert_called_once_with("等待 <审批>", "业务结果", allure.attachment_type.TEXT)
-    assert "pending" in caplog.text and "等待 <审批>" in caplog.text
+        BusinessReport(node).result(status="pending", message="等待 <登录>")
+    attach.assert_called_once_with("等待 <登录>", "业务结果", allure.attachment_type.TEXT)
+    assert "pending" in caplog.text and "等待 <登录>" in caplog.text
     results.pytest_runtest_logreport(report("call", "rerun", **dict(node.user_properties)))
 
     node.execution_count = 2
     pytest_runtest_setup(node)
-    assert node.user_properties == [("case_id", "order-1")]
-    BusinessReport(node).result("approved", "已通过", title="审批结果")
-    attach.assert_called_with("已通过", "审批结果", allure.attachment_type.TEXT)
+    assert node.user_properties == [("case_id", "login-1")]
+    BusinessReport(node).result("success", "登录成功", title="登录结果")
+    attach.assert_called_with("登录成功", "登录结果", allure.attachment_type.TEXT)
     results.pytest_runtest_logreport(report("call", rerun=1, **dict(node.user_properties)))
 
     data = results.summary()
     case = data["cases"][0]
     assert case["status"] == "flaky"
     first, last = case["attempts"]
-    assert first["business_message"] == "等待 <审批>"
-    assert last["business_message"] == "已通过" and last["business_status"] == "approved"
+    assert first["business_message"] == "等待 <登录>"
+    assert last["business_message"] == "登录成功" and last["business_status"] == "success"
     assert "login_message" not in last and "login_status" not in last
     html = render_html(data)
     assert "环境 baidu-live" in html and "个 worker" not in html
-    assert "pending · 等待 &lt;审批&gt;" in html and "approved · 已通过" in html
+    assert "pending · 等待 &lt;登录&gt;" in html and "success · 登录成功" in html
 
 
 def test_baidu_export_and_legacy_report_reading(tmp_path):

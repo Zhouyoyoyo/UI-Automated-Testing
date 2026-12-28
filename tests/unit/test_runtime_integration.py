@@ -88,7 +88,7 @@ def test_retry(request, pytestconfig, report):
     assert request.node.execution_count == 2
 
 def test_other(report):
-    report.result(status="approved", message="订单 42 审批通过")
+    report.result(status="success", message="登录成功")
 """)
     data = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
     assert data["runtime"]["workers"] == 2
@@ -100,7 +100,7 @@ def test_other(report):
     assert retry["attempts"][0]["business_status"] == "pending"
     assert "business_message" not in retry["attempts"][1]
     other = next(case for case in data["cases"] if case["status"] == "passed")
-    assert other["attempts"][0]["business_message"] == "订单 42 审批通过"
+    assert other["attempts"][0]["business_message"] == "登录成功"
     assert "login_status" not in other["attempts"][0]
     assert (tmp_path / "sent.txt").read_text().splitlines() == ["master 1"]
 
@@ -245,7 +245,7 @@ def test_yaml_case_retry_isolation_and_environment_in_reports(run_suite, tmp_pat
 environment: lab
 environments:
   lab: {base_url: "https://lab.example.invalid/"}
-  qa: {base_url: "https://qa.example.invalid/", variables: {shop: private-shop}}
+  qa: {base_url: "https://qa.example.invalid/", variables: {title: private-title}}
 retry: {assertion: 1, timeout: inherit}
 """)
     run_suite(
@@ -257,7 +257,7 @@ def test_form(env, case, request):
     from core.config import current_settings
     assert current_settings().environment == env
     assert current_settings().environment.base_url == "https://qa.example.invalid/"
-    assert env.name == "qa" and env.variables["shop"] == "private-shop"
+    assert env.name == "qa" and env.variables["title"] == "private-title"
     assert case["input"].pop() == "private-value"
     assert request.node.execution_count == 2
 
@@ -285,7 +285,7 @@ def test_filtered():
 
 def test_local_datasets_with_same_ids_survive_parallel_retries(run_suite, tmp_path):
     # 每个 worker 都会收集两个目录。文件名和行 ID 相同，值必须来自当前目录。
-    for feature in ("order", "note"):
+    for feature in ("login", "agreement"):
         folder = tmp_path / feature
         folder.mkdir()
         (folder / "data.yaml").write_text(
@@ -305,7 +305,7 @@ def test_row(case, request):
             encoding="utf-8",
         )
 
-    run_suite("", "order", "note", "--no-email")
+    run_suite("", "login", "agreement", "--no-email")
     data = json.loads((tmp_path / "reports/summary.json").read_text(encoding="utf-8"))
     assert data["runtime"]["workers"] == 2
     assert data["counts"]["flaky"] == data["counts"]["skipped"] == 2

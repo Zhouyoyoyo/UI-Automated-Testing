@@ -10,7 +10,10 @@ def project(tmp_path, monkeypatch):
     data = yaml.safe_load((config.ROOT / "config.yaml").read_text(encoding="utf-8"))
     data["environment"] = "qa"
     data["environments"] = {
-        "qa": {"base_url": "https://qa.example.invalid/app", "variables": {"shop": "A", "tax": 1}}
+        "qa": {
+            "base_url": "https://qa.example.invalid/app",
+            "variables": {"title": "A", "limit": 1},
+        }
     }
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     monkeypatch.setattr(config, "ROOT", tmp_path)
@@ -25,7 +28,7 @@ environments:
   staging:
     base_url: http://localhost:8200
   qa:
-    variables: {shop: B, feature: true, rate: 0.25}
+    variables: {title: B, feature: true, rate: 0.25}
 """,
         encoding="utf-8",
     )
@@ -36,7 +39,7 @@ environments:
     assert selected["environment"] == "qa"
     assert selected["environments"]["qa"] == {
         "base_url": "https://qa.example.invalid/app/",
-        "variables": {"shop": "B", "tax": 1, "feature": True, "rate": 0.25},
+        "variables": {"title": "B", "limit": 1, "feature": True, "rate": 0.25},
     }
 
 
@@ -46,13 +49,13 @@ def test_local_override_does_not_change_aliased_environment(project):
     data["environments"]["lab"] = data["environments"]["qa"]  # safe_dump 写出锚点与别名
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     (project / "config.local.yaml").write_text(
-        "environments:\n  lab: {base_url: 'https://lab.example.invalid/', variables: {shop: B}}",
+        "environments:\n  lab: {base_url: 'https://lab.example.invalid/', variables: {title: B}}",
         encoding="utf-8",
     )
     entries = config.load_settings(env="qa")["environments"]
     assert entries["qa"]["base_url"] == "https://qa.example.invalid/app/"
-    assert entries["qa"]["variables"] == {"shop": "A", "tax": 1}
-    assert entries["lab"]["variables"] == {"shop": "B", "tax": 1}
+    assert entries["qa"]["variables"] == {"title": "A", "limit": 1}
+    assert entries["lab"]["variables"] == {"title": "B", "limit": 1}
 
 
 def test_unknown_environment_does_not_fall_back(project):
@@ -63,13 +66,13 @@ def test_unknown_environment_does_not_fall_back(project):
 @pytest.mark.parametrize(
     "entry",
     [
-        {"variables": {"shop": "B"}},
+        {"variables": {"title": "B"}},
         {"base_url": "file:///tmp/app"},
         {"base_url": "https:///missing-host"},
         {"base_url": "https://name:private@example.invalid/"},
         {"base_url": "https://example.invalid/?key=private"},
         {"base_url": "https://example.invalid/#private"},
-        {"base_url": "https://example.invalid/", "variables": {"shop": ["private"]}},
+        {"base_url": "https://example.invalid/", "variables": {"title": ["private"]}},
     ],
 )
 def test_invalid_environment_is_rejected_without_printing_values(project, entry):

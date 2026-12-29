@@ -20,6 +20,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m playwright install --with-deps chromium
+      # 普通套件覆盖登录功能和框架回归。故障注入有专用配置，放在独立步骤运行。
       - name: Run offline suite
         run: python -m pytest -n 2 --no-email
       - uses: actions/upload-artifact@v4
@@ -30,6 +31,7 @@ jobs:
           retention-days: 7
       - name: Verify login retry limits separately
         run: |
+          # 汇总文件名固定，先移走完整套件的产物，保留两份互不覆盖的报告。
           mv reports offline-reports
           python -m pytest testcase/baidu/retry_demo.py --ui-config=retry.yaml --no-email
           python - <<'PY'
@@ -37,6 +39,7 @@ jobs:
           from pathlib import Path
           data = json.loads(Path("reports/summary.json").read_text(encoding="utf-8"))
           assert data["counts"]["flaky"] == data["counts"]["total"] == 2
+          # 最后一次已通过。仅核对前面的失败类型和次数，避免“碰巧通过”掩盖重跑策略错误。
           for case in data["cases"]:
               kind = case["nodeid"].split("[")[-1].rstrip("]")
               failures = [a["failures"]["call"] for a in case["attempts"][:-1]]

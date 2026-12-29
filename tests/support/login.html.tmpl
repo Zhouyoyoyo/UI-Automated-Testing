@@ -13,6 +13,7 @@
   const login = document.querySelector('#login');
   const toggle = login.querySelector('p');
   const form = login.querySelector('form');
+  // 同步更新表单与首页入口。登录成功的判据要求原入口消失且用户菜单可见。
   function showUser() {
     login.hidden = true;
     document.querySelector('#u1').innerHTML = '<a id="s-top-username">演示用户</a>';
@@ -21,10 +22,12 @@
   if (document.querySelector('#u1') && localStorage.getItem('signedIn') === 'yes') {
     showUser();
   }
+  // 先展示登录方式选择，再由用户操作显示表单，覆盖框架识别和切换登录模式的逻辑。
   toggle.onclick = () => {
     toggle.hidden = true;
     form.hidden = false;
   };
+  // 拦截浏览器默认提交，只在此文档模拟响应，保留输入框供用例核对错误状态。
   form.onsubmit = async event => {
     event.preventDefault();
     // 只向测试端返回布尔值，避免在失败时打印账号密码。
@@ -41,6 +44,7 @@
           login.querySelector('.pass-generalError').textContent = '账号或密码错误';
           break;
         case 'errorWithChallenge':
+          // 同时出现账号回显和验证控件，检查框架会优先停止并清理提示中的输入。
           login.querySelector('.pass-generalError').textContent =
             '账号 ' + form.elements.userName.value + ' 需验证';
           login.insertAdjacentHTML('beforeend', '<input name="verifyCode">');
@@ -63,6 +67,7 @@
           showUser();
           break;
         case 'disappear':
+          // 只隐藏表单，不生成用户菜单。观察期限到达后，流程应返回结果未确认。
           login.hidden = true;
       }
     }, 40);

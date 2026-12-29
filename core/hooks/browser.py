@@ -16,6 +16,7 @@ from core.logger import ActionLog, masked_screenshot
 
 
 def _artifact_path(folder: str, suffix: str) -> Path:
+    """建立证据子目录，用随机文件名避免不同 worker、窗口和重跑尝试相互覆盖。"""
     directory = REPORTS / folder
     directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{uuid4().hex}.{suffix}"
@@ -29,7 +30,12 @@ def env():
 
 @pytest.fixture(scope="session")
 def browser():
+    """按需在当前执行进程启动一个 Browser，会话结束时先关闭实例再退出 Playwright。
+
+    测试共用浏览器进程，各用户的浏览器上下文由函数级 drivers 夹具单独创建。
+    """
     options = current_settings().browser
+    # Edge 和 Chrome 通过 Chromium 的 channel 启动，其他引擎可使用指定的可执行文件。
     channel = options.name if options.name in ("chrome", "msedge") else None
     with sync_playwright() as playwright:
         engine = playwright.chromium if channel else getattr(playwright, options.name)
@@ -53,8 +59,14 @@ def storage_state():
 
 @pytest.fixture
 def drivers(browser: Browser, request, storage_state):
+    """为本次测试尝试提供一个 DriverManager，预建默认用户并收集全部用户的操作。
+
+    用例通过 drivers.new 创建额外用户。离开 with 时关闭所有上下文，随后
+    将内存动作和独立日志路径附到测试节点，供清理阶段的报告带回主进程。
+    """
     node = request.node
     settings = current_settings()
+    # nodeid 标识测试项，worker 和从 1 起算的尝试号帮助定位并发与重跑中的具体记录。
     log = ActionLog(
         node.nodeid,
         os.environ.get("PYTEST_XDIST_WORKER", "local"),
@@ -80,6 +92,7 @@ def drivers(browser: Browser, request, storage_state):
 
 @pytest.fixture
 def driver(drivers: DriverManager) -> Driver:
+    """返回本次尝试已创建的默认用户，和直接访问 drivers.default 共享登录状态。"""
     return drivers.default
 
 
@@ -96,8 +109,10 @@ def ui(page: Page) -> BasePage:
 
 
 def _capture(driver: Driver) -> list[dict]:
+    """逐窗保存遮罩截图并附到 Allure，返回包含用户、窗口和报告相对路径的列表。"""
     shots = []
     for name, current in driver.windows.items():
+        # 只处理本窗口的取证异常，其他窗口仍可截图，原来的测试失败也会保留。
         try:
             with driver.log.action(driver.name, name, "Evidence", "保存失败截图"):
                 image = masked_screenshot(current)
@@ -114,6 +129,11 @@ def _capture(driver: Driver) -> list[dict]:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
+    """在会话回收之前取得阶段结果，失败时为仍受管理的用户保留现场。
+
+    正常准备结束后还要执行测试，暂不停止 Trace。准备失败或调用结束时收尾。
+    到 teardown 才发生的异常可能已失去浏览器上下文，不在这里截图。
+    """
     report = yield
     manager = item.funcargs.get("drivers")
     if not manager or not (report.when == "call" or report.when == "setup" and report.failed):
@@ -124,6 +144,7 @@ def pytest_runtest_makereport(item, call):
             shots.extend(_capture(session))
         if manager.trace:
             try:
+                # 每个 Context 单独停止追踪。成功时省略输出路径，避免保存无用的 ZIP。
                 path = _artifact_path("traces", "zip") if report.failed else None
                 session.context.tracing.stop(path=path)
                 if path:
@@ -131,5 +152,6 @@ def pytest_runtest_makereport(item, call):
             except (Error, OSError) as exc:
                 logging.warning("无法保存 Trace（%s）", type(exc).__name__)
     if shots:
+        # 此时本阶段报告已经生成，直接补到报告属性中，再交还外层钩子。
         report.user_properties.append(("screenshots", shots))
     return report

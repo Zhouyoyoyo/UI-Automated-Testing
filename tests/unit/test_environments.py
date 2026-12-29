@@ -1,3 +1,5 @@
+"""验证多环境的选择、变量合并及错误输入保护，整个过程只读写临时文件。"""
+
 import pytest
 import yaml
 
@@ -6,6 +8,7 @@ from core import config
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
+    """用临时项目建立一个可重复的 qa 环境，返回写入局部覆盖文件的目录。"""
     # 固定环境样本，避免项目维护者更换环境名称或修改默认值时影响单测。
     data = yaml.safe_load((config.ROOT / "config.yaml").read_text(encoding="utf-8"))
     data["environment"] = "qa"
@@ -21,6 +24,7 @@ def project(tmp_path, monkeypatch):
 
 
 def test_environment_selection_and_partial_overrides(project):
+    """检查默认环境、本地选择和显式选择的优先顺序，以及环境变量逐键合并和地址规范化。"""
     assert config.load_settings()["environment"] == "qa"
     (project / "config.local.yaml").write_text(
         """environment: staging
@@ -35,6 +39,7 @@ environments:
     settings = config.load_settings()
     assert settings["environment"] == "staging"
     assert settings["environments"]["staging"]["base_url"] == "http://localhost:8200/"
+    # 显式切回 qa 后仍应保留本地新增的字段，以及默认的 limit。
     selected = config.load_settings(env="qa")
     assert selected["environment"] == "qa"
     assert selected["environments"]["qa"] == {
@@ -44,6 +49,7 @@ environments:
 
 
 def test_local_override_does_not_change_aliased_environment(project):
+    """两个环境在 YAML 中共享同一份映射时，局部修改 lab 不能连带改变 qa。"""
     path = project / "config.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["environments"]["lab"] = data["environments"]["qa"]  # safe_dump 写出锚点与别名
@@ -59,6 +65,7 @@ def test_local_override_does_not_change_aliased_environment(project):
 
 
 def test_unknown_environment_does_not_fall_back(project):
+    """拼错环境名必须立即失败，防止误向默认环境执行测试。"""
     with pytest.raises(ValueError):
         config.load_settings(env="misspelled")
 
@@ -76,6 +83,7 @@ def test_unknown_environment_does_not_fall_back(project):
     ],
 )
 def test_invalid_environment_is_rejected_without_printing_values(project, entry):
+    """校验地址协议、主机名及变量类型，错误信息不能回显带凭据的配置。"""
     (project / "other.yaml").write_text(
         yaml.safe_dump({"environment": "other", "environments": {"other": entry}}), encoding="utf-8"
     )

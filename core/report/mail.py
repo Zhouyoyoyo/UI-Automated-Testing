@@ -18,6 +18,7 @@ _ADDRESS = re.compile(rf"{_ATOM}(?:\.{_ATOM})*@{_LABEL}(?:\.{_LABEL})+")
 
 def validate_email(settings: dict) -> None:
     """检查已完成字段类型校验的配置，不在收集用例时读取凭据。"""
+    # 启用时必须提供完整投递目标。关闭发送时仍校验已填写的地址和主题格式。
     if settings["enabled"]:
         for key in ("host", "sender", "subject"):
             if not settings[key].strip():
@@ -37,6 +38,7 @@ def validate_email(settings: dict) -> None:
         for address in addresses:
             if not isinstance(address, str) or not _ADDRESS.fullmatch(address):
                 raise ValueError(f"email.{key} 每项应是一个完整的邮箱地址")
+    # 认证信息必须成对提供。两项均留空时不调用 SMTP 的登录接口。
     if bool(settings["username_env"]) != bool(settings["password_env"]):
         raise ValueError("email.username_env 与 email.password_env 需同时设置或同时留空")
     for key in ("username_env", "password_env"):
@@ -45,6 +47,7 @@ def validate_email(settings: dict) -> None:
 
 
 def should_send(settings: dict, summary: dict) -> bool:
+    """依据最终统计决定是否投递。没有测试项时不发，重试通过也不会触发失败通知。"""
     counts = summary["counts"]
     return (
         settings["enabled"]
@@ -54,6 +57,7 @@ def should_send(settings: dict, summary: dict) -> bool:
 
 
 def _message(settings: dict, summary: dict) -> EmailMessage:
+    """以最终用例数生成主题和正文，附上独立 HTML 及 JSON，返回待发送的邮件。"""
     counts = summary["counts"]
     message = EmailMessage()
     message["From"] = settings["sender"]
@@ -75,6 +79,7 @@ def _message(settings: dict, summary: dict) -> EmailMessage:
         f"失败 {counts['failed']} 条，跳过 {counts['skipped']} 条。\n"
         "附件包含本轮 HTML 报告和 JSON 汇总。截图、独立日志文件和 Trace 保留在执行环境。"
     )
+    # 收件人没有执行机的文件目录，邮件版 HTML 隐去对本地文件的链接。
     message.add_attachment(
         render_html(summary, standalone=True), subtype="html", filename="index.html"
     )
@@ -94,6 +99,7 @@ def deliver_report(settings: dict, summary: dict) -> None:
     try:
         credentials = []
         if settings["username_env"]:
+            # 仅在符合投递策略时读取凭据。只要缺少一项就停止，避免降级为匿名发送。
             for key in ("username_env", "password_env"):
                 value = os.getenv(settings[key])
                 if not value:
@@ -101,6 +107,7 @@ def deliver_report(settings: dict, summary: dict) -> None:
                     return
                 credentials.append(value)
         message = _message(settings, summary)
+        # 两种连接策略都使用系统信任的证书。STARTTLS 必须在登录和发送前完成升级。
         context = ssl.create_default_context()
         host, port, timeout = settings["host"], settings["port"], settings["timeout_s"]
         use_ssl = settings["security"] == "ssl"

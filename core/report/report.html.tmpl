@@ -48,8 +48,10 @@ ul{padding:0 10px}summary{padding:10px}th,td{padding:6px}}
 <body>
 <header><div><h1>UI 自动化测试报告</h1><time>$generated</time></div>$summary_link</header>
 <div class="runtime">$runtime</div>
+<!-- 主进程按用例最终状态填入统计卡，重跑历史保留在下方每条用例的尝试列表中。 -->
 <section aria-label="最终结果">$cards</section>
 <nav><h2>用例明细 · $total</h2>展开用例可查看每次执行的结果</nav>
+<!-- 模板只负责布局。动态文本由渲染层转义，邮件版省去指向执行机的文件链接。 -->
 <main>$rows</main>
 </body>
 </html>

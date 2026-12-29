@@ -2,6 +2,8 @@
 
 用一套登录页演示五件事。怎样判断登录结果，怎样让两个用户各开两个窗口，怎样切换环境，怎样给同一条测试换数据，以及怎样只重跑允许恢复的故障。
 
+**[打开五组登录 Demo 调用手册](guide.html)**。在 GitHub 文件页点击下载按钮，把文件保存到本地，用 Edge 或 Chrome 打开即可离线阅读。也可以直接双击仓库根目录的 `guide.html`。手册内按 `Ctrl + K` 可搜索函数名或中文注释，点击函数事件可跳到采样版本的定义行。
+
 日常改动从 `testcase/baidu/` 开始。用例写要验证的行为，页面写如何操作和校验，重复流程交给 Flow，测试数据单独维护。公共能力在 Core，执行产物在 `reports/`。
 
 [快速运行](#快速运行) · [项目代码树](#项目代码树) · [写第一条用例](#写第一条用例) · [五组登录示例](#五组登录示例) · [页面操作和校验](#页面操作和校验) · [数据读取](#数据读取) · [运行配置](#运行配置) · [从执行到报告](#从执行到报告) · [查看结果和排障](#查看结果和排障)
@@ -30,11 +32,12 @@ python -m pytest "testcase/baidu/test_login.py::test_login_fields[login-wrong-pa
 
 ## 项目代码树
 
-每一项都链接到实际目录或源码。写用例时通常只需要前四个业务目录。`tests/` 存放框架回归和模拟站点。
+仓库文档只有本页和交互手册。两份 `.html.tmpl` 是程序运行时读取的模板，生成的 `reports/index.html` 仅保留在本地或 CI 归档中。日常写用例从 Page、Flow、TestCase、TestData 四个目录入手。`tests/` 存放框架回归和模拟站点。
 
 ### 启动与配置
 
-- [`README.md`](README.md)  项目唯一手册，覆盖运行、扩展和排障。
+- [`README.md`](README.md)  快速上手、配置、扩展和排障入口。
+- [`guide.html`](guide.html)  交互手册，含项目代码树、带注释的源码、五组调用轨迹与报告样本。
 - [`run_demo.cmd`](run_demo.cmd)  Windows 启动器，准备虚拟环境并透传退出码。
 - [`run_demo.py`](run_demo.py)  选择浏览器、组装 Pytest 命令、按配置打开报告。
 - [`requirements.txt`](requirements.txt)  固定浏览器驱动库、测试插件和数据读取依赖版本。
@@ -92,7 +95,7 @@ python -m pytest "testcase/baidu/test_login.py::test_login_fields[login-wrong-pa
   - [`report/`](core/report/)  Core 中的报告呈现与发送模块。
     - [`__init__.py`](core/report/__init__.py)  标识报告包，说明展示和投递职责。
     - [`render.py`](core/report/render.py)  将汇总数据渲染为本地或邮件版 HTML。
-    - [`report.html`](core/report/report.html)  定义统计卡片、用例明细与动作表样式。
+    - [`report.html.tmpl`](core/report/report.html.tmpl)  定义统计卡片、用例明细与动作表样式。
     - [`mail.py`](core/report/mail.py)  校验地址、去重收件人并按策略发送附件。
 
 ### 离线页面与框架回归
@@ -101,7 +104,7 @@ python -m pytest "testcase/baidu/test_login.py::test_login_fields[login-wrong-pa
   - [`__init__.py`](tests/__init__.py)  保证导入项目自己的测试包。
   - [`support/`](tests/support/)  多组登录示例共用的本地测试站点。
     - [`login_stub.py`](tests/support/login_stub.py)  在 Context 拦截请求，返回模拟页面或注入故障。
-    - [`login.html`](tests/support/login.html)  模拟异步登录结果、字段校验与同源登录状态。
+    - [`login.html.tmpl`](tests/support/login.html.tmpl)  模拟异步登录结果、字段校验与同源登录状态。
   - [`offline/`](tests/offline/)  使用真实浏览器和本地内容验证框架行为。
     - [`test_login_flow.py`](tests/offline/test_login_flow.py)  回放弹层、跳转、嵌套表单及验证中止等分支。
     - [`test_driver_manager.py`](tests/offline/test_driver_manager.py)  检查会话、窗口生命周期和显式绑定。
@@ -129,6 +132,10 @@ python -m pytest "testcase/baidu/test_login.py::test_login_fields[login-wrong-pa
 | 多个用例需要相同的前置步骤 | `LoginFlow.open_form` | 只组合页面方法，无需每个用例建一个流程 |
 | 新增一项行为验证 | `testcase/baidu/test_login.py` | 从现有 Page 或 Flow 取对象，选择要验证的行为 |
 | 全部页面需要新断言或文件格式 | `core/` | 元素通用能力与非页面工具分别维护 |
+
+### 从一条断言读懂代码注释
+
+在手册里搜索 `def test_login_fields`，顺着错误分支进入 `LoginPage.expect_error`，再看 `ElementActions._assertion` 和 `record_comparison`。各层的函数说明会告诉你输入从哪里来、返回值交给谁、失败如何上报。关键分支旁的注释说明自动等待、诊断快照和脱敏为什么分开处理。
 
 ### 给已有表单增加一条检查
 

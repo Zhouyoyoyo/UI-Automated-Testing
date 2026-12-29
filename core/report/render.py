@@ -16,11 +16,13 @@ LEGACY_TEXT = {"login_status": "business_status", "login_message": "business_mes
 def normalize_attempt(attempt: dict, *, live: bool = False) -> dict:
     """导出汇总或重读历史 JSON 时统一字段，保持原始记录不变。"""
     result = attempt.copy()
+    # 读取旧报告时优先保留已有的通用字段。真实模式额外补回旧名称，供既有工具使用。
     for old, key in LEGACY_TEXT.items():
         if old in attempt:
             result.setdefault(key, attempt[old])
         if live and key in result:
             result[old] = result[key]
+    # 新数据可按会话和窗口保存多张图，旧接口只展示列表中的第一张。
     if images := result.get("screenshots"):
         result["screenshot"] = images[0]["path"]
     elif path := result.get("screenshot"):
@@ -29,6 +31,7 @@ def normalize_attempt(attempt: dict, *, live: bool = False) -> dict:
 
 
 def _actions_html(attempt: dict) -> str:
+    """渲染一次尝试的动作表。失败尝试默认展开，无动作时不显示空表。"""
     actions = attempt.get("actions", [])
     if not actions:
         return ""
@@ -39,6 +42,7 @@ def _actions_html(attempt: dict) -> str:
         failed += status == "failed"
         error = f"<em>{escape(action['error'])}</em>" if action["error"] else ""
         target = escape(action["target"]) or "—"
+        # 只展示日志中已有的一对比对值。页面文本可能含 HTML 标记，插入前逐项转义。
         if "expected" in action and "actual" in action:
             target += (
                 f'<div class="comparison">预期 {escape(action["expected"])}'
@@ -63,6 +67,11 @@ def _actions_html(attempt: dict) -> str:
 
 
 def _attempt_html(attempt: dict, *, standalone: bool) -> str:
+    """组合当前尝试的阶段结果、业务提示、故障类别与动作日志。
+
+    standalone 用于邮件附件。邮件端无法访问执行机本地证据，因此仅本地版
+    链接到同一份报告目录下的截图和 JSONL。
+    """
     attempt = normalize_attempt(attempt)
     names = {"setup": "准备", "call": "执行", "teardown": "清理"}
     phases = " · ".join(
@@ -73,6 +82,7 @@ def _attempt_html(attempt: dict, *, standalone: bool) -> str:
         str(attempt[k]) for k in ("business_status", "business_message") if attempt.get(k)
     )
     if errors := attempt.get("failures"):
+        # 重跑结论由汇总器根据后续记录确定，不能仅凭异常类别推断是否实际重跑。
         kinds = "、".join(f"{names[k]}阶段{FAILURE_CATEGORIES[v]}" for k, v in errors.items())
         decision = "已重跑" if attempt["retried"] else "未重跑"
         info = f"{kinds} · {decision}" + (f"\n{info}" if info else "")
@@ -112,6 +122,7 @@ def _runtime_text(cfg: dict) -> str:
     if "trace_on_failure" in cfg:
         parts.append(f"失败 Trace {'开' if cfg['trace_on_failure'] else '关'}")
     if cfg.get("reruns") and cfg.get("retry"):
+        # 分类规则只能收紧总额度，展示实际允许的次数并排除禁用的分类。
         allowed = [
             f"{FAILURE_CATEGORIES[k]} {cfg['reruns'] if n == 'inherit' else min(n, cfg['reruns'])} 次"
             for k, n in cfg["retry"].items()
@@ -122,11 +133,17 @@ def _runtime_text(cfg: dict) -> str:
 
 
 def render_html(data: dict, *, standalone: bool = False) -> str:
+    """将 Results.summary 的输出渲染为完整 HTML 文本，文件写入由调用方完成。
+
+    默认在本地报告中显示 JSON 与证据链接。standalone 为真时生成邮件附件版，
+    仍保留统计卡片、运行参数和每次尝试的细节。
+    """
     counts = data["counts"]
     cards = "".join(
         f'<div class="{key}">{label}<b>{counts[key]}</b></div>' for key, label in LABELS.items()
     )
     rows = []
+    # 优先展开最终失败和重跑恢复的用例，便于从报告首页直接定位异常。
     priority = {"failed": 0, "flaky": 1, "skipped": 2, "passed": 3}
     for case in sorted(data["cases"], key=lambda c: priority[c["status"]]):
         status = case["status"]
@@ -136,7 +153,8 @@ def render_html(data: dict, *, standalone: bool = False) -> str:
             f'<details{expanded}><summary><span class="{status}">{LABELS[status]}</span> '
             f"{escape(case['nodeid'])}</summary><ul>{details}</ul></details>"
         )
-    template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
+    # 模板和渲染器放在一起，按模块文件定位，避免 IDE 和命令行的工作目录差异。
+    template = Path(__file__).with_name("report.html.tmpl").read_text(encoding="utf-8")
     return Template(template).substitute(
         runtime=escape(_runtime_text(data.get("runtime") or {})),
         summary_link="" if standalone else '<a href="summary.json">查看 JSON ↗</a>',

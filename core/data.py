@@ -14,7 +14,13 @@ def load_dataset(
     directory: Path | None = None,
     sheet_name: str | None = None,
 ) -> dict | list[dict]:
-    """默认读 testdata 的 YAML，显式扩展名可选择其他格式。"""
+    """从项目内的指定目录读取并校验单条用例或一组参数行。
+
+    name 只接受文件名，省略格式时按 YAML 读取。directory 指向数据目录，
+    默认使用 root 下的 testdata。sheet_name 仅适用于 Excel 文件。
+    expected 可指定 dict 或 list，返回值保留文件的顶层类型。路径不合法、
+    数据为空、行 ID 重复或开关无效时，抛出 ValueError 并说明原因。
+    """
     if not valid_identifier(name):
         raise ValueError("需要合法的数据文件名，不允许路径")
     if Path(name).suffix.lower() not in {".yaml", ".yml", ".json", ".xlsx", ".csv"}:
@@ -22,6 +28,7 @@ def load_dataset(
     root = root.absolute()
     if directory is None:
         directory = root / "testdata"
+        # 仅当新目录不存在时兼容旧项目的目录名，禁止借助链接绕过路径检查。
         if not directory.exists() and not directory.is_symlink() and (root / "test_data").exists():
             directory = root / "test_data"
     path = root / directory / name
@@ -38,6 +45,7 @@ def load_dataset(
     if not isinstance(data, (dict, list)) or not data:
         raise ValueError(f"{path.name} 顶层应为非空列表或非空字典")
 
+    # 单条数据也按一行检查。id 会进入测试名称和报告，必须在同一数据集内唯一。
     ids = set()
     for index, row in enumerate([data] if isinstance(data, dict) else data, 1):
         where = f"{path.name} 第 {index} 项"

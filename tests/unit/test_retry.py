@@ -1,3 +1,5 @@
+"""为分类重跑提供异常样本，区分超时、连接失败、业务失败和程序错误。"""
+
 from socket import gaierror
 
 import pytest
@@ -17,6 +19,7 @@ from core.hooks.retry import classify
         (Error("Page.goto: net::ERR_CONNECTION_REFUSED at https://demo.invalid/"), "network"),
         (Error("Page.goto: NS_ERROR_UNKNOWN_HOST"), "network"),
         (Error("Page.goto: net::ERR_CERT_INVALID"), "other"),
+        # 后续行可能来自浏览器调用日志，即使含有网络故障码也不能改变当前异常类别。
         (Error("Locator.fill: error\nnet::ERR_CONNECTION_RESET"), "other"),
         (ValueError("net::ERR_CONNECTION_REFUSED"), "other"),
         (AssertionError("timeout"), "assertion"),
@@ -25,4 +28,5 @@ from core.hooks.retry import classify
     ],
 )
 def test_classification_uses_exception_type_and_known_network_errors(error, category):
+    """优先按异常类型分类，只有浏览器异常首行的已知故障码才能触发网络分类。"""
     assert classify(error) == category
